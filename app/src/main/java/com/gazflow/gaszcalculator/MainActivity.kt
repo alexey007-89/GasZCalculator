@@ -186,6 +186,16 @@ fun ZCalculatorScreen() {
         )
     }
     passportPreview?.let { composition ->
+        val missing = remember(composition) { COMPONENTS.filter { it.key !in composition.shares } }
+        val manualValues = remember(composition) { mutableStateMapOf<String, String>() }
+        val manualShares = manualValues.mapNotNull { (key, input) ->
+            GasPassport.manualShare(input)?.let { key to it }
+        }.toMap()
+        val shares = composition.shares + manualShares
+        val total = GasPassport.totalPercent(shares.values)
+        val complete = shares.size == COMPONENTS.size
+        val validTotal = GasPassport.isAcceptableTotal(total)
+        var usesC6Plus by remember(composition) { mutableStateOf(composition.usesC6Plus) }
         AlertDialog(
             onDismissRequest = { passportPreview = null },
             title = { Text("Проверьте состав") },
@@ -195,12 +205,41 @@ fun ZCalculatorScreen() {
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text("Сверьте мольные проценты с паспортом. Импорт заменит текущий состав.")
-                    if (composition.usesC6Plus) Text("Группа C6+ попадёт в поле «Гексан».")
+                    if (missing.isNotEmpty()) {
+                        Text("Введите пропущенные значения в мольных процентах. Для отсутствующего компонента укажите 0.")
+                        for (component in missing) {
+                            val input = manualValues[component.key].orEmpty()
+                            OutlinedTextField(
+                                value = input,
+                                onValueChange = { manualValues[component.key] = it },
+                                label = { Text(component.label) },
+                                suffix = { Text("%") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                isError = input.isNotBlank() && component.key !in manualShares
+                            )
+                        }
+                        if ("c6h14" !in composition.shares && !composition.usesC6Plus) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = usesC6Plus, onCheckedChange = { usesC6Plus = it })
+                                Text("В паспорте указана группа C6+")
+                            }
+                        }
+                    }
+                    if (usesC6Plus) Text("Группа C6+ попадёт в поле «Гексан».")
                     if (composition.shares.values.any { it.belowLimit }) {
                         Text("Для следовых долей ниже предела измерения будет подставлен 0.")
                     }
+                    if (complete) {
+                        Text(
+                            "Сумма ${total.stripTrailingZeros().toPlainString().replace('.', ',')} %." +
+                                if (validTotal) "" else " Проверьте доли. Допустимая сумма от 99 до 101 %.",
+                            color = if (validTotal) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                        )
+                    }
                     for (component in COMPONENTS) {
-                        val share = composition.shares.getValue(component.key)
+                        val share = composition.shares[component.key] ?: continue
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(component.label, Modifier.weight(1f))
                             val limit = if (share.belowLimit) "< " else ""
@@ -210,11 +249,11 @@ fun ZCalculatorScreen() {
                 }
             },
             confirmButton = {
-                Button(onClick = {
+                Button(enabled = complete && validTotal, onClick = {
                     COMPONENTS.forEachIndexed { index, component ->
-                        fieldValues[index] = composition.shares.getValue(component.key).asFieldValue(usePercent)
+                        fieldValues[index] = shares.getValue(component.key).asFieldValue(usePercent)
                     }
-                    compositionHasC6Plus = composition.usesC6Plus
+                    compositionHasC6Plus = usesC6Plus
                     persist()
                     result = null
                     errorMsg = null

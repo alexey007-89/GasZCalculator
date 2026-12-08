@@ -10,6 +10,7 @@ import android.net.Uri
 import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 import java.io.IOException
+import kotlin.math.roundToInt
 
 internal object PassportPhotoReader {
     fun read(context: Context, photos: List<Uri>): PassportComposition {
@@ -18,40 +19,77 @@ internal object PassportPhotoReader {
         try {
             check(engine.init(modelDirectory.absolutePath, "rus"))
             engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
-            val pages = photos.map { uri ->
-                val image = decodePhoto(context.contentResolver, uri)
-                try {
-                    engine.setImage(image)
-                    engine.utF8Text
-                    val iterator = engine.resultIterator ?: return@map emptyList()
-                    try {
-                        buildList {
-                            val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
-                            iterator.begin()
-                            do {
-                                val text = iterator.getUTF8Text(level)?.trim().orEmpty()
-                                val box = iterator.getBoundingRect(level)
-                                if (text.isNotEmpty() && box != null && box.height() > 0) {
-                                    add(PassportWord(
-                                        text,
-                                        box.exactCenterX() / image.width,
-                                        box.exactCenterY() / image.height,
-                                        box.height().toFloat() / image.height
-                                    ))
-                                }
-                            } while (iterator.next(level))
-                        }
-                    } finally {
-                        iterator.delete()
-                    }
-                } finally {
-                    engine.clear()
-                    image.recycle()
-                }
+            val componentNames = COMPONENTS.associate { it.key to it.label }
+            val pages = photos.map { uri -> readPage(context.contentResolver, uri, engine, columnsOnly = false) }
+            val primary = GasPassport.parse(pages, componentNames)
+            if (primary.shares.keys.containsAll(componentNames.keys)) return primary
+            val combined = run {
+                // Lines and borders in scanned tables can merge adjacent cells during OCR.
+                // Retry the two relevant columns separately, keeping their page coordinates.
+                val columns = photos.map { uri -> readPage(context.contentResolver, uri, engine, columnsOnly = true) }
+                val fallback = GasPassport.parse(columns, componentNames)
+                PassportComposition(
+                    fallback.shares + primary.shares,
+                    primary.usesC6Plus || ("c6h14" !in primary.shares && fallback.usesC6Plus)
+                )
             }
-            return GasPassport.parse(pages, COMPONENTS.associate { it.key to it.label })
+            if (combined.shares.isEmpty()) {
+                throw PassportImportException("Не удалось прочитать состав. Выберите чёткие фото страниц с таблицей и колонкой результатов.")
+            }
+            return combined
         } finally {
             engine.recycle()
+        }
+    }
+
+    private fun readPage(
+        resolver: ContentResolver, uri: Uri, engine: TessBaseAPI, columnsOnly: Boolean
+    ): List<PassportWord> {
+        val image = decodePhoto(resolver, uri)
+        try {
+            if (!columnsOnly) return readWords(engine, image, image.width, 0)
+            return listOf(0.121 to 0.353, 0.802 to 0.934).flatMap { (left, right) ->
+                val x = (image.width * left).roundToInt()
+                val width = (image.width * (right - left)).roundToInt().coerceAtLeast(1)
+                val column = Bitmap.createBitmap(image, x, 0, width, image.height)
+                try {
+                    readWords(engine, column, image.width, x)
+                } finally {
+                    if (column !== image) column.recycle()
+                }
+            }
+        } finally {
+            image.recycle()
+        }
+    }
+
+    private fun readWords(engine: TessBaseAPI, image: Bitmap, pageWidth: Int, xOffset: Int): List<PassportWord> {
+        engine.setImage(image)
+        try {
+            engine.utF8Text
+            val iterator = engine.resultIterator ?: return emptyList()
+            try {
+                return buildList {
+                    val level = TessBaseAPI.PageIteratorLevel.RIL_WORD
+                    iterator.begin()
+                    do {
+                        val text = iterator.getUTF8Text(level)?.trim().orEmpty()
+                        val box = iterator.getBoundingRect(level)
+                        if (text.isNotEmpty() && box != null && box.height() > 0) {
+                            add(PassportWord(
+                                text,
+                                (xOffset + box.exactCenterX()) / pageWidth,
+                                box.exactCenterY() / image.height,
+                                box.height().toFloat() / image.height
+                            ))
+                        }
+                    } while (iterator.next(level))
+                }
+            } finally {
+                iterator.delete()
+            }
+        } finally {
+            engine.clear()
         }
     }
 

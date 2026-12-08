@@ -33,6 +33,7 @@ internal object GasPassport {
         "пропан" to "c3h8",
         "нбутан" to "nc4h10",
         "изобутан" to "ic4h10",
+        "изобуган" to "ic4h10",
         "ибутан" to "ic4h10",
         "нпентан" to "nc5h12",
         "изопентан" to "ic5h12",
@@ -48,6 +49,19 @@ internal object GasPassport {
     private val decimal = Regex("""[0-9]{1,3}(?:[.,][0-9]+)?""")
     private val labelPunctuation = Regex("""[^а-яa-z0-9+]""")
 
+    fun manualShare(input: String): PassportShare? {
+        val text = input.trim()
+        if (!decimal.matches(text)) return null
+        val percent = text.replace(',', '.').toBigDecimal().stripTrailingZeros()
+        return percent.takeIf { it <= BigDecimal("100") }?.let { PassportShare(it, false) }
+    }
+
+    fun totalPercent(shares: Collection<PassportShare>): BigDecimal =
+        shares.sumOf { if (it.belowLimit) BigDecimal.ZERO else it.percent }
+
+    fun isAcceptableTotal(total: BigDecimal): Boolean =
+        total >= BigDecimal("99") && total <= BigDecimal("101")
+
     fun parse(
         pages: List<List<PassportWord>>,
         componentNames: Map<String, String>
@@ -60,6 +74,7 @@ internal object GasPassport {
             for (name in names) {
                 val label = name.text.lowercase().replace(labelPunctuation, "")
                 val key = labels[label] ?: if (label == "диоксида" || label == "диоксид") "co2" else continue
+                if (label == "с6+" || label == "c6+") usesC6Plus = true
                 val rowCenter = if (key == "co2") {
                     val carbon = names.firstOrNull {
                         it.text.startsWith("углерод", ignoreCase = true) &&
@@ -80,18 +95,7 @@ internal object GasPassport {
                     throw PassportImportException("На фото найдены разные значения для поля «${componentNames[key]}». Выберите страницы одного паспорта.")
                 }
                 result[key] = share
-                if (label == "с6+" || label == "c6+") usesC6Plus = true
             }
-        }
-        val missing = componentNames.filterKeys { it !in result }.values
-        if (missing.isNotEmpty()) {
-            throw PassportImportException(
-                "Не удалось прочитать: ${missing.joinToString()}. Выберите чёткие фото всех страниц с составом и колонкой результатов."
-            )
-        }
-        val total = result.values.sumOf { if (it.belowLimit) BigDecimal.ZERO else it.percent }
-        if (total < BigDecimal("99") || total > BigDecimal("101")) {
-            throw PassportImportException("Распознанные доли дают в сумме ${total.stripTrailingZeros().toPlainString()} %. Проверьте фото и повторите импорт.")
         }
         return PassportComposition(result, usesC6Plus)
     }
