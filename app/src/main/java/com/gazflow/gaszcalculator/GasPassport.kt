@@ -19,7 +19,8 @@ internal data class PassportShare(val percent: BigDecimal, val belowLimit: Boole
 
 internal data class PassportComposition(
     val shares: Map<String, PassportShare>,
-    val usesC6Plus: Boolean
+    val usesC6Plus: Boolean,
+    val conflicts: Set<String> = emptySet()
 )
 
 internal class PassportImportException(message: String) : Exception(message)
@@ -67,14 +68,15 @@ internal object GasPassport {
         componentNames: Map<String, String>
     ): PassportComposition {
         val result = mutableMapOf<String, PassportShare>()
+        val conflicts = mutableSetOf<String>()
         var usesC6Plus = false
         for (page in pages) {
             val outcomes = page.filter { it.x > 0.79f }
             val names = page.filter { it.x < 0.38f }
+            val matches = mutableListOf<RowMatch>()
             for (name in names) {
                 val label = name.text.lowercase().replace(labelPunctuation, "")
                 val key = labels[label] ?: if (label == "диоксида" || label == "диоксид") "co2" else continue
-                if (label == "с6+" || label == "c6+") usesC6Plus = true
                 val rowCenter = if (key == "co2") {
                     val carbon = names.firstOrNull {
                         it.text.startsWith("углерод", ignoreCase = true) &&
@@ -84,33 +86,74 @@ internal object GasPassport {
                 } else {
                     name.y
                 }
-                val share = readShare(outcomes, rowCenter, name.height) ?: continue
+                val cell = readShare(outcomes, rowCenter, name.height) {
+                    if (key != "neopentane") {
+                        conflicts += key
+                        result.remove(key)
+                    }
+                } ?: continue
+                matches += RowMatch(key, cell, label == "с6+" || label == "c6+")
+            }
+            val byCell = matches.groupBy { it.cell.index }
+            for (match in matches) {
+                val (key, cell, c6Plus) = match
+                val share = cell.share
+                // Keep rejecting unsupported positive neopentane rather than importing a partial composition.
                 if (key == "neopentane") {
                     if (!share.belowLimit && share.percent.signum() > 0) {
                         throw PassportImportException("В паспорте указана доля неопентана. В калькуляторе для него нет отдельного поля.")
                     }
                     continue
                 }
-                if (result[key]?.let { it != share } == true) {
-                    throw PassportImportException("На фото найдены разные значения для поля «${componentNames[key]}». Выберите страницы одного паспорта.")
+                if (byCell.getValue(cell.index).map { it.key to it.c6Plus }.toSet().size > 1 ||
+                    (key in result && (result[key] != share || (key == "c6h14" && usesC6Plus != c6Plus)))
+                ) {
+                    conflicts += key
+                    result.remove(key)
+                } else if (key !in conflicts) {
+                    result[key] = share
+                    if (key == "c6h14") usesC6Plus = c6Plus
                 }
-                result[key] = share
             }
         }
-        return PassportComposition(result, usesC6Plus)
+        return PassportComposition(result, "c6h14" in result && usesC6Plus, conflicts)
     }
 
-    private fun readShare(words: List<PassportWord>, y: Float, height: Float): PassportShare? {
-        val candidates = words.mapNotNull { word ->
+    /** Once a candidate is contradicted, a second pass must not silently restore it. */
+    fun mergePasses(primary: PassportComposition, fallback: PassportComposition): PassportComposition {
+        val conflicts = (primary.conflicts + fallback.conflicts).toMutableSet()
+        for ((key, share) in primary.shares) {
+            val other = fallback.shares[key] ?: continue
+            if (share != other || (key == "c6h14" && primary.usesC6Plus != fallback.usesC6Plus)) {
+                conflicts += key
+            }
+        }
+        val shares = (primary.shares + fallback.shares).filterKeys { it !in conflicts }
+        val usesC6Plus = "c6h14" in shares &&
+            (if ("c6h14" in primary.shares) primary.usesC6Plus else fallback.usesC6Plus)
+        return PassportComposition(shares, usesC6Plus, conflicts)
+    }
+
+    private data class Candidate(val index: Int, val word: PassportWord, val distance: Float, val percent: BigDecimal)
+    private data class Cell(val index: Int, val share: PassportShare)
+    private data class RowMatch(val key: String, val cell: Cell, val c6Plus: Boolean)
+
+    private fun readShare(
+        words: List<PassportWord>, y: Float, height: Float, onCompetingCells: () -> Unit
+    ): Cell? {
+        val candidates = words.mapIndexedNotNull { index, word ->
             val text = word.text.trim().removePrefix("<").trimEnd('%')
             val distance = abs(word.y - y)
-            if (distance > height * 0.95f || !decimal.matches(text)) return@mapNotNull null
+            if (distance > height * 0.95f || !decimal.matches(text)) return@mapIndexedNotNull null
             val percent = text.replace(',', '.').toBigDecimal().stripTrailingZeros()
-            if (percent > BigDecimal("100")) return@mapNotNull null
-            Triple(word, distance, percent)
-        }.sortedBy { it.second }
-        val (value, distance, percent) = candidates.firstOrNull() ?: return null
-        if (candidates.getOrNull(1)?.let { it.second - distance < height * 0.35f } == true) return null
+            if (percent > BigDecimal("100")) return@mapIndexedNotNull null
+            Candidate(index, word, distance, percent)
+        }.sortedBy { it.distance }
+        val (index, value, distance, percent) = candidates.firstOrNull() ?: return null
+        if (candidates.getOrNull(1)?.let { it.distance - distance < height * 0.35f } == true) {
+            onCompetingCells()
+            return null
+        }
 
         val belowLimit = value.text.startsWith('<') || words.any {
             val marker = it.text.lowercase().replace(labelPunctuation, "")
@@ -119,6 +162,6 @@ internal object GasPassport {
         }
         // A censored measurement can be treated as zero only at trace levels.
         if (belowLimit && percent > BigDecimal("0.01")) return null
-        return PassportShare(percent, belowLimit)
+        return Cell(index, PassportShare(percent, belowLimit))
     }
 }

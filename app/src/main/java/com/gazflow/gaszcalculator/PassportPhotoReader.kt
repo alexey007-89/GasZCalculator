@@ -28,12 +28,9 @@ internal object PassportPhotoReader {
                 // Retry the two relevant columns separately, keeping their page coordinates.
                 val columns = photos.map { uri -> readPage(context.contentResolver, uri, engine, columnsOnly = true) }
                 val fallback = GasPassport.parse(columns, componentNames)
-                PassportComposition(
-                    fallback.shares + primary.shares,
-                    primary.usesC6Plus || ("c6h14" !in primary.shares && fallback.usesC6Plus)
-                )
+                GasPassport.mergePasses(primary, fallback)
             }
-            if (combined.shares.isEmpty()) {
+            if (combined.shares.isEmpty() && combined.conflicts.isEmpty()) {
                 throw PassportImportException("Не удалось прочитать состав. Выберите чёткие фото страниц с таблицей и колонкой результатов.")
             }
             return combined

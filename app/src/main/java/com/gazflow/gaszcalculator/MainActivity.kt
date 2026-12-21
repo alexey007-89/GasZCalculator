@@ -140,6 +140,9 @@ fun ZCalculatorScreen() {
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var isCalculating by remember { mutableStateOf(false) }
     var calcTrigger by remember { mutableStateOf(0) }
+    var invalidInputEpoch by remember { mutableStateOf(0) }
+    var conversionIssues by remember { mutableStateOf(emptySet<Int>()) }
+    var compositionActionError by remember { mutableStateOf<String?>(null) }
     var isReadingPassport by remember { mutableStateOf(false) }
     var passportPreview by remember { mutableStateOf<PassportComposition?>(null) }
     var passportError by remember { mutableStateOf<String?>(null) }
@@ -186,74 +189,97 @@ fun ZCalculatorScreen() {
         )
     }
     passportPreview?.let { composition ->
-        val missing = remember(composition) { COMPONENTS.filter { it.key !in composition.shares } }
-        val manualValues = remember(composition) { mutableStateMapOf<String, String>() }
-        val manualShares = manualValues.mapNotNull { (key, input) ->
-            GasPassport.manualShare(input)?.let { key to it }
+        // A key is added only after the user edits that row. Until then retain the
+        // full structured OCR share, including below-limit provenance.
+        val editedValues = remember(composition) { mutableStateMapOf<String, String>() }
+        var checkedAgainstPassport by remember(composition) { mutableStateOf(false) }
+        var usesC6Plus by remember(composition) { mutableStateOf(composition.usesC6Plus) }
+        val shares = COMPONENTS.mapNotNull { component ->
+            val key = component.key
+            val share = if (key in editedValues) GasPassport.manualShare(editedValues.getValue(key))
+            else if (key in composition.conflicts) null else composition.shares[key]
+            share?.let { key to it }
         }.toMap()
-        val shares = composition.shares + manualShares
         val total = GasPassport.totalPercent(shares.values)
         val complete = shares.size == COMPONENTS.size
         val validTotal = GasPassport.isAcceptableTotal(total)
-        var usesC6Plus by remember(composition) { mutableStateOf(composition.usesC6Plus) }
+
         AlertDialog(
             onDismissRequest = { passportPreview = null },
             title = { Text("Проверьте состав") },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).imePadding(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("Сверьте мольные проценты с паспортом. Импорт заменит текущий состав.")
-                    if (missing.isNotEmpty()) {
-                        Text("Введите пропущенные значения в мольных процентах. Для отсутствующего компонента укажите 0.")
-                        for (component in missing) {
-                            val input = manualValues[component.key].orEmpty()
-                            OutlinedTextField(
-                                value = input,
-                                onValueChange = { manualValues[component.key] = it },
-                                label = { Text(component.label) },
-                                suffix = { Text("%") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                isError = input.isNotBlank() && component.key !in manualShares
-                            )
+                    Text("Сверьте каждую строку с паспортом. Здесь нужны мольные проценты, а не доли от 0 до 1. Импорт заменит текущий состав.")
+                    Text("Заполните пустые поля. Если в паспорте указано 0, введите 0.")
+                    for (component in COMPONENTS) {
+                        val key = component.key
+                        val conflict = key in composition.conflicts
+                        val recognized = if (conflict) null else composition.shares[key]
+                        val edited = key in editedValues
+                        val input = if (edited) editedValues.getValue(key)
+                        else recognized?.percent?.toPlainString()?.replace('.', ',').orEmpty()
+                        val invalid = shares[key] == null
+                        val rowHint = when {
+                            invalid && input.isNotBlank() -> "Введите число от 0 до 100 %."
+                            invalid && conflict -> "На фото разные значения. Сверьте с паспортом."
+                            invalid -> "Значение не заполнено."
+                            recognized?.belowLimit == true && !edited ->
+                                "В паспорте указано «менее». Без правки в расчёт попадёт 0."
+                            recognized?.belowLimit == true ->
+                                "Введённое вручную число будет использовано как точное, без признака «менее»."
+                            else -> null
                         }
-                        if ("c6h14" !in composition.shares && !composition.usesC6Plus) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = usesC6Plus, onCheckedChange = { usesC6Plus = it })
-                                Text("В паспорте указана группа C6+")
-                            }
-                        }
+                        OutlinedTextField(
+                            value = input,
+                            onValueChange = { value ->
+                                if (value != input) {
+                                    editedValues[key] = value
+                                    checkedAgainstPassport = false
+                                }
+                            },
+                            label = { Text(component.label) },
+                            suffix = { Text("%") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            isError = invalid && input.isNotBlank(),
+                            supportingText = if (rowHint != null) { { Text(rowHint) } } else null
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = usesC6Plus, onCheckedChange = {
+                            usesC6Plus = it
+                            checkedAgainstPassport = false
+                        })
+                        Text("В паспорте указана группа C6+ вместо гексана")
                     }
                     if (usesC6Plus) Text("Группа C6+ попадёт в поле «Гексан».")
-                    if (composition.shares.values.any { it.belowLimit }) {
-                        Text("Для следовых долей ниже предела измерения будет подставлен 0.")
-                    }
                     if (complete) {
                         Text(
-                            "Сумма ${total.stripTrailingZeros().toPlainString().replace('.', ',')} %." +
+                            "Сумма " + total.stripTrailingZeros().toPlainString().replace('.', ',') + " %." +
                                 if (validTotal) "" else " Проверьте доли. Допустимая сумма от 99 до 101 %.",
                             color = if (validTotal) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                         )
+                    } else {
+                        Text("Сумма будет показана, когда все поля заполнены.")
                     }
-                    for (component in COMPONENTS) {
-                        val share = composition.shares[component.key] ?: continue
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(component.label, Modifier.weight(1f))
-                            val limit = if (share.belowLimit) "< " else ""
-                            Text("$limit${share.percent.toPlainString().replace('.', ',')} %")
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = checkedAgainstPassport, onCheckedChange = { checkedAgainstPassport = it })
+                        Text("Подтверждаю: в паспорте мольные проценты, все строки сверены.")
                     }
                 }
             },
             confirmButton = {
-                Button(enabled = complete && validTotal, onClick = {
+                Button(enabled = complete && validTotal && checkedAgainstPassport, onClick = {
                     COMPONENTS.forEachIndexed { index, component ->
                         fieldValues[index] = shares.getValue(component.key).asFieldValue(usePercent)
                     }
                     compositionHasC6Plus = usesC6Plus
+                    conversionIssues = emptySet()
+                    compositionActionError = null
                     persist()
                     result = null
                     errorMsg = null
@@ -264,25 +290,26 @@ fun ZCalculatorScreen() {
         )
     }
 
-    val fractionsNow: List<Double> = fieldValues.map { v ->
-        val d = v.toDoubleFlexible() ?: 0.0
-        if (usePercent) d / 100.0 else d
-    }
-    val sum = fractionsNow.sum()
-    val sumOk = kotlin.math.abs(sum - 1.0) < 0.001
+    val composition = readZComposition(fieldValues, usePercent)
+    val fractionsNow = composition.values
+    val sum = fractionsNow?.sum()?.takeIf { it.isFinite() && (!usePercent || (it * 100).isFinite()) }
+    val sumOk = sum != null && kotlin.math.abs(sum - 1.0) < 0.001
 
     // Snapshot of the inputs that were valid at the moment "Рассчитать" was pressed.
     var pendingTem by remember { mutableStateOf(0.0) }
     var pendingPres by remember { mutableStateOf(0.0) }
     var pendingFractions by remember { mutableStateOf(DoubleArray(12)) }
+    var pendingInputEpoch by remember { mutableStateOf(0) }
 
     LaunchedEffect(calcTrigger) {
         if (calcTrigger == 0) return@LaunchedEffect
         isCalculating = true
+        val inputEpoch = pendingInputEpoch
         try {
             val z = withContext(Dispatchers.Default) {
                 GasCompressibility.calculate(pendingTem, pendingPres, pendingFractions)
             }
+            if (inputEpoch != invalidInputEpoch) return@LaunchedEffect
             if (z.isFinite()) {
                 result = z
                 errorMsg = null
@@ -290,7 +317,10 @@ fun ZCalculatorScreen() {
                 result = null
                 errorMsg = "Расчёт не сошёлся (получено $z) — проверьте единицы T/P и состав."
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
+            if (inputEpoch != invalidInputEpoch) return@LaunchedEffect
             Log.e("ZCalculator", "Ошибка расчёта Z", e)
             result = null
             errorMsg = "Ошибка расчёта: ${e.message ?: e::class.simpleName}"
@@ -388,31 +418,53 @@ fun ZCalculatorScreen() {
                     onSelect = { idx ->
                         val newPercent = idx == 1
                         if (newPercent != usePercent) {
-                            // convert currently entered values to the new unit
-                            for (i in fieldValues.indices) {
-                                val d = fieldValues[i].toDoubleFlexible() ?: 0.0
-                                val fraction = if (usePercent) d / 100.0 else d
-                                fieldValues[i] = formatNumber(if (newPercent) fraction * 100.0 else fraction)
+                            val conversion = convertZComposition(fieldValues, usePercent)
+                            val values = conversion.values
+                            if (values == null) {
+                                conversionIssues = conversion.invalidRows
+                                compositionActionError = "Единицы не изменены. Проверьте отмеченные поля."
+                            } else {
+                                val formatted = values.map(::formatNumber)
+                                formatted.forEachIndexed { index, value -> fieldValues[index] = value }
+                                conversionIssues = emptySet()
+                                compositionActionError = null
+                                usePercent = newPercent
+                                persist()
                             }
-                            usePercent = newPercent
-                            persist()
                         }
                     }
                 )
 
+                compositionActionError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
                 COMPONENTS.indices.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { index ->
+                            val issue = when (index) {
+                                in composition.invalidRows -> "Введите конечное число"
+                                in conversionIssues -> "Значение не переводится"
+                                else -> null
+                            }
                             OutlinedTextField(
                                 value = fieldValues[index],
                                 onValueChange = {
                                     fieldValues[index] = it
+                                    conversionIssues = conversionIssues - index
+                                    compositionActionError = null
+                                    if (parseCompositionField(it) == null) {
+                                        invalidInputEpoch++
+                                        result = null
+                                        errorMsg = null
+                                    }
                                     if (COMPONENTS[index].key == "c6h14") compositionHasC6Plus = false
                                     persist()
                                 },
                                 label = {
                                     Text(COMPONENTS[index].label, style = MaterialTheme.typography.bodySmall)
                                 },
+                                isError = issue != null,
+                                supportingText = if (issue != null) { { Text(issue) } } else null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f),
                                 singleLine = true
@@ -428,7 +480,8 @@ fun ZCalculatorScreen() {
                 ) {
                     Text("Сумма долей:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        if (usePercent) "${"%.3f".format(sum * 100)} %" else "%.5f".format(sum),
+                        if (sum == null) "—"
+                        else if (usePercent) "${"%.3f".format(sum * 100)} %" else "%.5f".format(sum),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (sumOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
@@ -443,6 +496,15 @@ fun ZCalculatorScreen() {
                     focusManager.clearFocus()
                     errorMsg = null
                     result = null
+                    if (fractionsNow == null) {
+                        compositionActionError = "Расчёт не выполнен. Проверьте отмеченные поля."
+                        return@Button
+                    }
+                    compositionActionError = null
+                    if (sum == null) {
+                        errorMsg = "Не удалось получить конечную сумму мольных долей. Проверьте состав."
+                        return@Button
+                    }
                     val t = tem.toDoubleFlexible()
                     val p = pres.toDoubleFlexible()
                     if (t == null || p == null) {
@@ -462,6 +524,7 @@ fun ZCalculatorScreen() {
                     pendingTem = t
                     pendingPres = p
                     pendingFractions = fractionsNow.toDoubleArray()
+                    pendingInputEpoch = invalidInputEpoch
                     calcTrigger++
                 },
                 enabled = !isCalculating && !isReadingPassport,
@@ -487,6 +550,8 @@ fun ZCalculatorScreen() {
                     pres = "5"
                     usePercent = false
                     compositionHasC6Plus = false
+                    conversionIssues = emptySet()
+                    compositionActionError = null
                     for (i in COMPONENTS.indices) {
                         fieldValues[i] = formatNumber(COMPONENTS[i].default)
                     }
@@ -502,7 +567,7 @@ fun ZCalculatorScreen() {
             }
         }
 
-        result?.let { z ->
+        result?.takeIf { sum != null }?.let { z ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
