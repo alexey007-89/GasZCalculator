@@ -18,7 +18,7 @@ jobs:
           SOURCE_COMMIT: 4aa18b42e337191cac1173bd405e93745d6c3754
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --retry 2 -o source.tar.gz "https://api.github.com/repos/alexey007-89/GasZCalculator/tarball/$SOURCE_COMMIT"
+          curl --location --fail --silent --show-error --retry 2 -o source.tar.gz "https://api.github.com/repos/alexey007-89/GasZCalculator/tarball/$SOURCE_COMMIT"
           mkdir source
           tar -xzf source.tar.gz --strip-components=1 -C source
           cd source
