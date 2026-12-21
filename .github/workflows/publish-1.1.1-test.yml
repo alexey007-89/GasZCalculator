@@ -1,0 +1,44 @@
+name: Publish isolated GasZCalculator 1.1.1 test APK
+on:
+  push:
+    branches: [release-1.1.1]
+    paths: ['.github/workflows/publish-1.1.1-test.yml']
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    if: github.repository == 'alexey007-89/GasZCalculator'
+    timeout-minutes: 12
+    steps:
+      - name: Build and verify the test-only package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: alexey007-89/GasZCalculator
+          SOURCE_COMMIT: 4aa18b42e337191cac1173bd405e93745d6c3754
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 2 -o source.tar.gz "https://api.github.com/repos/alexey007-89/GasZCalculator/tarball/$SOURCE_COMMIT"
+          mkdir source
+          tar -xzf source.tar.gz --strip-components=1 -C source
+          cd source
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          printf '\nandroid { buildTypes { getByName("debug") { applicationIdSuffix = ".preview"; versionNameSuffix = "-test" } } }\n' >> app/build.gradle.kts
+          sed -i 's|>Калькулятор диспетчера<|>Калькулятор диспетчера Тест<|' app/src/main/res/values/strings.xml
+          bash ./gradlew --no-daemon --console=plain :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk GasZCalculator-1.1.1-test.apk
+          bt="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/34.0.0"
+          "$bt/apksigner" verify --print-certs GasZCalculator-1.1.1-test.apk
+          "$bt/aapt" dump badging GasZCalculator-1.1.1-test.apk > manifest.txt
+          grep -F "package: name='com.gazflow.gaszcalculator.preview' versionCode='3' versionName='1.1.1-test'" manifest.txt
+          grep -F "application-label:'Калькулятор диспетчера Тест'" manifest.txt
+          sha256sum GasZCalculator-1.1.1-test.apk > GasZCalculator-1.1.1-test.apk.sha256
+          if gh release view v1.1.1-test --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "v1.1.1-test already exists; not overwriting it."
+            exit 0
+          fi
+          gh release create v1.1.1-test GasZCalculator-1.1.1-test.apk GasZCalculator-1.1.1-test.apk.sha256 \
+            --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "GasZCalculator 1.1.1 — тест OCR" \
+            --notes "Отдельная тестовая установка: не обновляет и не заменяет 1.1. Для проверки импорта паспорта используйте синтетические данные. Формулы, константы и допуски не изменены."
