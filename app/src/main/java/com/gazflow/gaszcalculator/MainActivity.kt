@@ -10,6 +10,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -114,6 +119,12 @@ private fun DispatcherCalculator() {
 
 internal const val PREFS_NAME = "z_calc_prefs"
 
+private val passportComponentKeys = COMPONENTS.map { it.key }
+private val passportDraftSaver = listSaver<PassportDraft?, String>(
+    save = { draft -> draft?.toSavedFields(passportComponentKeys).orEmpty() },
+    restore = { fields -> PassportDraft.restoreFields(passportComponentKeys, fields) },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ZCalculatorScreen() {
@@ -144,7 +155,9 @@ fun ZCalculatorScreen() {
     var conversionIssues by remember { mutableStateOf(emptySet<Int>()) }
     var compositionActionError by remember { mutableStateOf<String?>(null) }
     var isReadingPassport by remember { mutableStateOf(false) }
-    var passportPreview by remember { mutableStateOf<PassportComposition?>(null) }
+    var passportDraft by rememberSaveable(stateSaver = passportDraftSaver) {
+        mutableStateOf<PassportDraft?>(null)
+    }
     var passportError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { photos ->
@@ -153,9 +166,10 @@ fun ZCalculatorScreen() {
         scope.launch {
             try {
                 if (photos.size > 5) throw PassportImportException("Выберите до пяти фото страниц одного паспорта.")
-                passportPreview = withContext(Dispatchers.IO) {
+                val parsed = withContext(Dispatchers.IO) {
                     PassportPhotoReader.read(context.applicationContext, photos)
                 }
+                passportDraft = PassportDraft.from(parsed)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PassportImportException) {
@@ -194,87 +208,98 @@ fun ZCalculatorScreen() {
             confirmButton = { TextButton(onClick = { passportError = null }) { Text("Закрыть") } }
         )
     }
-    passportPreview?.let { composition ->
-        // A key is added only after the user edits that row. Until then retain the
-        // full structured OCR share, including below-limit provenance.
-        val editedValues = remember(composition) { mutableStateMapOf<String, String>() }
-        var checkedAgainstPassport by remember(composition) { mutableStateOf(false) }
-        var usesC6Plus by remember(composition) { mutableStateOf(composition.usesC6Plus) }
-        val shares = COMPONENTS.mapNotNull { component ->
-            val key = component.key
-            val share = if (key in editedValues) GasPassport.manualShare(editedValues.getValue(key))
-            else if (key in composition.conflicts) null else composition.shares[key]
-            share?.let { key to it }
-        }.toMap()
+    passportDraft?.let { draft ->
+        // After Activity recreation, keep the fields but explicitly ask to confirm again.
+        var checkedAgainstPassport by remember { mutableStateOf(false) }
+        val shares = draft.resolvedShares(passportComponentKeys)
+        val missing = draft.unfilledKeys(passportComponentKeys)
         val total = GasPassport.totalPercent(shares.values)
-        val complete = shares.size == COMPONENTS.size
+        val complete = missing.isEmpty()
         val validTotal = GasPassport.isAcceptableTotal(total)
+        val draftList = rememberLazyListState()
+        val firstMissing = missing.firstOrNull()?.let { passportComponentKeys.indexOf(it) }
 
         AlertDialog(
-            onDismissRequest = { passportPreview = null },
+            onDismissRequest = { passportDraft = null },
             title = { Text("Проверьте состав") },
             text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()).imePadding(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Сверьте каждую строку с паспортом. Здесь нужны мольные проценты, а не доли от 0 до 1. Импорт заменит текущий состав.")
-                    Text("Заполните пустые поля. Если в паспорте указано 0, введите 0.")
-                    for (component in COMPONENTS) {
-                        val key = component.key
-                        val conflict = key in composition.conflicts
-                        val recognized = if (conflict) null else composition.shares[key]
-                        val edited = key in editedValues
-                        val input = if (edited) editedValues.getValue(key)
-                        else recognized?.percent?.toPlainString()?.replace('.', ',').orEmpty()
-                        val invalid = shares[key] == null
-                        val rowHint = when {
-                            invalid && input.isNotBlank() -> "Введите число от 0 до 100 %."
-                            invalid && conflict -> "На фото разные значения. Сверьте с паспортом."
-                            invalid -> "Значение не заполнено."
-                            recognized?.belowLimit == true && !edited ->
-                                "В паспорте указано «менее». Без правки в расчёт попадёт 0."
-                            recognized?.belowLimit == true ->
-                                "Введённое вручную число будет использовано как точное, без признака «менее»."
-                            else -> null
+                Column(Modifier.imePadding()) {
+                    if (firstMissing != null) {
+                        Text("Незаполненных или неверных полей: ${missing.size}")
+                        TextButton(onClick = {
+                            scope.launch { draftList.animateScrollToItem(firstMissing + 1) }
+                        }) { Text("К первому полю") }
+                    }
+                    LazyColumn(
+                        state = draftList,
+                        modifier = Modifier.heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        item {
+                            Column {
+                                Text("Сверьте каждую строку с паспортом. Здесь нужны мольные проценты, а не доли от 0 до 1. Импорт заменит текущий состав.")
+                                Text("Заполните пустые поля. Если в паспорте указано 0, введите 0.")
+                            }
                         }
-                        OutlinedTextField(
-                            value = input,
-                            onValueChange = { value ->
-                                if (value != input) {
-                                    editedValues[key] = value
-                                    checkedAgainstPassport = false
+                        items(COMPONENTS, key = { it.key }) { component ->
+                            val key = component.key
+                            val conflict = key in draft.recognized.conflicts
+                            val recognized = if (conflict) null else draft.recognized.shares[key]
+                            val edited = key in draft.edits
+                            val input = draft.inputFor(key)
+                            val invalid = shares[key] == null
+                            val rowHint = when {
+                                invalid && input.isNotBlank() -> "Введите число от 0 до 100 %."
+                                invalid && conflict -> "На фото разные значения. Сверьте с паспортом."
+                                invalid -> "Значение не заполнено."
+                                recognized?.belowLimit == true && !edited ->
+                                    "В паспорте указано «менее». Без правки в расчёт попадёт 0."
+                                recognized?.belowLimit == true ->
+                                    "Введённое вручную число будет использовано как точное, без признака «менее»."
+                                else -> null
+                            }
+                            OutlinedTextField(
+                                value = input,
+                                onValueChange = { value ->
+                                    if (value != input && value.length <= PassportDraft.MAX_INPUT_LENGTH) {
+                                        passportDraft = (passportDraft ?: draft).withEdit(key, value)
+                                        checkedAgainstPassport = false
+                                    }
+                                },
+                                label = { Text(component.label) },
+                                suffix = { Text("%") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                isError = invalid && input.isNotBlank(),
+                                supportingText = if (rowHint != null) { { Text(rowHint) } } else null
+                            )
+                        }
+                        item {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = draft.usesC6Plus, onCheckedChange = {
+                                        passportDraft = (passportDraft ?: draft).copy(usesC6Plus = it)
+                                        checkedAgainstPassport = false
+                                    })
+                                    Text("В паспорте указана группа C6+ вместо гексана")
                                 }
-                            },
-                            label = { Text(component.label) },
-                            suffix = { Text("%") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            isError = invalid && input.isNotBlank(),
-                            supportingText = if (rowHint != null) { { Text(rowHint) } } else null
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = usesC6Plus, onCheckedChange = {
-                            usesC6Plus = it
-                            checkedAgainstPassport = false
-                        })
-                        Text("В паспорте указана группа C6+ вместо гексана")
-                    }
-                    if (usesC6Plus) Text("Группа C6+ попадёт в поле «Гексан».")
-                    if (complete) {
-                        Text(
-                            "Сумма " + total.stripTrailingZeros().toPlainString().replace('.', ',') + " %." +
-                                if (validTotal) "" else " Проверьте доли. Допустимая сумма от 99 до 101 %.",
-                            color = if (validTotal) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
-                        )
-                    } else {
-                        Text("Сумма будет показана, когда все поля заполнены.")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = checkedAgainstPassport, onCheckedChange = { checkedAgainstPassport = it })
-                        Text("Подтверждаю: в паспорте мольные проценты, все строки сверены.")
+                                if (draft.usesC6Plus) Text("Группа C6+ попадёт в поле «Гексан».")
+                                if (complete) {
+                                    Text(
+                                        "Сумма " + total.stripTrailingZeros().toPlainString().replace('.', ',') + " %." +
+                                            if (validTotal) "" else " Проверьте доли. Допустимая сумма от 99 до 101 %.",
+                                        color = if (validTotal) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                                    )
+                                } else {
+                                    Text("Сумма будет показана, когда все поля заполнены.")
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = checkedAgainstPassport, onCheckedChange = { checkedAgainstPassport = it })
+                                    Text("Подтверждаю: в паспорте мольные проценты, все строки сверены.")
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -283,15 +308,15 @@ fun ZCalculatorScreen() {
                     COMPONENTS.forEachIndexed { index, component ->
                         fieldValues[index] = shares.getValue(component.key).asFieldValue(usePercent)
                     }
-                    compositionHasC6Plus = usesC6Plus
+                    compositionHasC6Plus = draft.usesC6Plus
                     conversionIssues = emptySet()
                     compositionActionError = null
                     persist()
                     invalidateZResult()
-                    passportPreview = null
+                    passportDraft = null
                 }) { Text("Заполнить") }
             },
-            dismissButton = { TextButton(onClick = { passportPreview = null }) { Text("Отмена") } }
+            dismissButton = { TextButton(onClick = { passportDraft = null }) { Text("Отмена") } }
         )
     }
 
