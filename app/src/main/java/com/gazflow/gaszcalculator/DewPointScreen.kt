@@ -17,9 +17,6 @@ import java.math.RoundingMode
 import kotlin.math.floor
 import kotlin.math.log10
 
-private val dryGases = DewGas.entries.filter { it != DewGas.WATER }
-private val compositionLabels = dryGases.map { it.label } + listOf("C6+", "O₂ + He + H₂")
-
 @Composable
 internal fun DewPointScreen() {
     val context = LocalContext.current
@@ -57,7 +54,7 @@ internal fun DewPointScreen() {
                         val grouped = prefs.getBoolean("c6_plus", false)
                         fun fromZ(key: String) = savedFields[key]?.let(::parsePressure)
                             ?.let { if (percent) it else it.movePointRight(2) }
-                        draft = ArrayList(dryGases.map { gas ->
+                        draft = ArrayList(dewDryGases.map { gas ->
                             if (grouped && gas == DewGas.HEXANE) "" else fromZ(gas.key)?.stripTrailingZeros()?.toPlainString().orEmpty()
                         } + listOf(
                             if (grouped) fromZ("c6h14")?.stripTrailingZeros()?.toPlainString().orEmpty() else "",
@@ -66,7 +63,7 @@ internal fun DewPointScreen() {
                         compositionError = null
                     }) { Text("Взять состав из расчёта Z") }
                     compositionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    compositionLabels.indices.chunked(2).forEach { row ->
+                    dewCompositionLabels.indices.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (index in row) {
                                 OutlinedTextField(
@@ -75,7 +72,7 @@ internal fun DewPointScreen() {
                                         draft = ArrayList(values).apply { this[index] = value }
                                         compositionError = null
                                     },
-                                    label = { Text(compositionLabels[index], style = MaterialTheme.typography.bodySmall) },
+                                    label = { Text(dewCompositionLabels[index], style = MaterialTheme.typography.bodySmall) },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -89,7 +86,7 @@ internal fun DewPointScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     try {
-                        readComposition(values)
+                        readDewComposition(values)
                         composition = values
                         draft = null
                         result = null
@@ -136,7 +133,7 @@ internal fun DewPointScreen() {
             onClick = {
                 focus.clearFocus()
                 compositionError = null
-                draft = composition ?: ArrayList(List(compositionLabels.size) { "" })
+                draft = composition ?: ArrayList(List(dewCompositionLabels.size) { "" })
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (composition == null) "Указать состав газа" else "Изменить состав газа") }
@@ -149,7 +146,7 @@ internal fun DewPointScreen() {
                     val t = requireNotNull(temperature.toDoubleFlexible()) { "Введите измеренную точку росы." }
                     val p = requireNotNull(pressure.toDoubleFlexible()) { "Введите избыточное давление измерения." }
                     val values = requireNotNull(composition) { "Укажите измеренный состав газа." }
-                    result = readComposition(values).convert(t, p)
+                    result = readDewComposition(values).convert(t, p)
                 } catch (e: IllegalArgumentException) {
                     error = e.message
                 } catch (_: IllegalStateException) {
@@ -177,15 +174,6 @@ internal fun DewPointScreen() {
             }
         }
     }
-}
-
-private fun readComposition(values: List<String>): DetailedDewPoint {
-    val shares = values.mapIndexed { index, text ->
-        if (text.isBlank()) 0.0 else {
-            requireNotNull(text.toDoubleFlexible()) { "Проверьте долю «${compositionLabels[index]}»." }
-        }
-    }
-    return DetailedDewPoint(dryGases.zip(shares).toMap(), shares[dryGases.size], shares.last())
 }
 
 // ГОСТ 34807-2021, таблицы 4 и 7 и раздел 10.

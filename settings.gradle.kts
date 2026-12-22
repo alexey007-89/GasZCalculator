@@ -1,4 +1,9 @@
 pluginManagement {
+    plugins {
+        id("com.android.application") version "8.5.2"
+        kotlin("android") version "1.9.24"
+        kotlin("jvm") version "1.9.24"
+    }
     repositories {
         google()
         mavenCentral()
@@ -17,4 +22,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "GasZCalculator"
-include(":app")
+include(":core", ":desktop")
+if (!providers.gradleProperty("desktopOnly").isPresent) include(":app")

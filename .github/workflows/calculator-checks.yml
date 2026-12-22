@@ -11,10 +11,16 @@ jobs:
         run: sh tests/check_z_composition.sh
       - name: Run passport draft regression
         run: sh tests/check_passport_draft.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Exercise all three desktop tabs
+        run: sh gradlew -PdesktopOnly :desktop:smoke
       - name: Run dew-point Appendix E.2 regression
         shell: bash
         run: |
           out="$(mktemp -d)"
           trap 'rm -rf "$out"' EXIT
-          kotlinc app/src/main/java/com/gazflow/gaszcalculator/DewPoint.kt tests/DewPointE2Test.kt -include-runtime -d "$out/dewpoint.jar"
+          kotlinc core/src/main/kotlin/com/gazflow/gaszcalculator/DewPoint.kt tests/DewPointE2Test.kt -include-runtime -d "$out/dewpoint.jar"
           java -jar "$out/dewpoint.jar"

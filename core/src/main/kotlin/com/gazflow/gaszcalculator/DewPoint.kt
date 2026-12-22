@@ -3,15 +3,15 @@ package com.gazflow.gaszcalculator
 import kotlin.math.*
 import com.gazflow.gaszcalculator.DewGas.*
 
-internal const val STANDARD_PRESSURE_MPA = 0.101325
-internal const val TARGET_DEW_POINT_ABSOLUTE_MPA = 3.92
+const val STANDARD_PRESSURE_MPA = 0.101325
+const val TARGET_DEW_POINT_ABSOLUTE_MPA = 3.92
 private const val STANDARD_TEMPERATURE_K = 293.15
 private const val CELSIUS_OFFSET = 273.15
 private const val GAS_CONSTANT = 0.0083144626 // MPa·m³/(kmol·K)
 private const val WATER_MASS_MG_PER_KMOL = 18.0153e6
 
 // ГОСТ 34807-2021, таблицы 1 и А.1.
-internal enum class DewGas(
+enum class DewGas(
     val key: String, val label: String, val maxPercent: Double,
     val criticalPressure: Double, val criticalTemperature: Double, val acentricFactor: Double
 ) {
@@ -44,9 +44,9 @@ internal enum class DewGas(
         (1 + alphaFactor * (1 - sqrt(temperature / criticalTemperature))).pow(2)
 }
 
-internal data class DewPointResult(val temperatureC: Double, val waterMgM3: Double)
+data class DewPointResult(val temperatureC: Double, val waterMgM3: Double)
 
-internal class DetailedDewPoint(
+class DetailedDewPoint(
     dryPercent: Map<DewGas, Double>,
     c6Plus: Double = 0.0,
     lightTracePercent: Double = 0.0

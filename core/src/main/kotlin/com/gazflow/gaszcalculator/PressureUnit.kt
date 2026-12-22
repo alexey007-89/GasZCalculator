@@ -4,7 +4,7 @@ import java.math.BigDecimal
 import java.math.MathContext
 
 // Conventional mmH₂O and mmHg. Factors are expressed in pascals.
-internal enum class PressureUnit(val label: String, factor: String) {
+enum class PressureUnit(val label: String, factor: String) {
     PASCAL("Па", "1"),
     KILOPASCAL("кПа", "1000"),
     MEGAPASCAL("МПа", "1000000"),
@@ -22,11 +22,11 @@ internal enum class PressureUnit(val label: String, factor: String) {
         value.multiply(pascals).divide(target.pascals, MathContext.DECIMAL128)
 }
 
-internal fun parsePressure(input: String): BigDecimal? =
+fun parsePressure(input: String): BigDecimal? =
     input.trim().replace(',', '.').toBigDecimalOrNull()
         ?.takeIf { it.precision() <= 40 && it.scale() in -100..100 }
 
-internal fun displayPressure(value: BigDecimal): String {
+fun displayPressure(value: BigDecimal): String {
     val rounded = value.round(MathContext(10)).stripTrailingZeros()
     val exponent = rounded.precision() - rounded.scale() - 1
     return (if (exponent in -6..9) rounded.toPlainString() else rounded.toEngineeringString())
