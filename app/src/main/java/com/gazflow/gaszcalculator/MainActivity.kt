@@ -169,6 +169,12 @@ fun ZCalculatorScreen() {
         }
     }
 
+    fun invalidateZResult() {
+        invalidInputEpoch++
+        result = null
+        errorMsg = null
+    }
+
     fun persist() {
         prefs.edit().apply {
             putString("tem", tem)
@@ -281,8 +287,7 @@ fun ZCalculatorScreen() {
                     conversionIssues = emptySet()
                     compositionActionError = null
                     persist()
-                    result = null
-                    errorMsg = null
+                    invalidateZResult()
                     passportPreview = null
                 }) { Text("Заполнить") }
             },
@@ -292,8 +297,14 @@ fun ZCalculatorScreen() {
 
     val composition = readZComposition(fieldValues, usePercent)
     val fractionsNow = composition.values
-    val sum = fractionsNow?.sum()?.takeIf { it.isFinite() && (!usePercent || (it * 100).isFinite()) }
-    val sumOk = sum != null && kotlin.math.abs(sum - 1.0) < 0.001
+    val total = assessZComposition(fractionsNow)
+    val temperatureK = parsePositiveZInput(tem)
+    val absolutePressureMpa = parsePositiveZInput(pres)
+    val totalColor = when (total.status) {
+        ZTotalStatus.OK -> MaterialTheme.colorScheme.primary
+        ZTotalStatus.WARNING -> MaterialTheme.colorScheme.tertiary
+        ZTotalStatus.REJECTED -> MaterialTheme.colorScheme.error
+    }
 
     // Snapshot of the inputs that were valid at the moment "Рассчитать" was pressed.
     var pendingTem by remember { mutableStateOf(0.0) }
@@ -374,16 +385,18 @@ fun ZCalculatorScreen() {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = tem,
-                        onValueChange = { tem = it; persist() },
-                        label = { Text("Температура T", style = MaterialTheme.typography.bodySmall) },
+                        onValueChange = { tem = it; invalidateZResult(); persist() },
+                        label = { Text("Температура, K", style = MaterialTheme.typography.bodySmall) },
+                        isError = temperatureK == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = pres,
-                        onValueChange = { pres = it; persist() },
-                        label = { Text("Давление P", style = MaterialTheme.typography.bodySmall) },
+                        onValueChange = { pres = it; invalidateZResult(); persist() },
+                        label = { Text("Давление, МПа (абс.)", style = MaterialTheme.typography.bodySmall) },
+                        isError = absolutePressureMpa == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         singleLine = true
@@ -429,6 +442,7 @@ fun ZCalculatorScreen() {
                                 conversionIssues = emptySet()
                                 compositionActionError = null
                                 usePercent = newPercent
+                                invalidateZResult()
                                 persist()
                             }
                         }
@@ -442,7 +456,7 @@ fun ZCalculatorScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { index ->
                             val issue = when (index) {
-                                in composition.invalidRows -> "Введите конечное число"
+                                in composition.invalidRows -> "Введите конечное число ≥ 0"
                                 in conversionIssues -> "Значение не переводится"
                                 else -> null
                             }
@@ -452,11 +466,7 @@ fun ZCalculatorScreen() {
                                     fieldValues[index] = it
                                     conversionIssues = conversionIssues - index
                                     compositionActionError = null
-                                    if (parseCompositionField(it) == null) {
-                                        invalidInputEpoch++
-                                        result = null
-                                        errorMsg = null
-                                    }
+                                    invalidateZResult()
                                     if (COMPONENTS[index].key == "c6h14") compositionHasC6Plus = false
                                     persist()
                                 },
@@ -480,13 +490,24 @@ fun ZCalculatorScreen() {
                 ) {
                     Text("Сумма долей:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
-                        if (sum == null) "—"
-                        else if (usePercent) "${"%.3f".format(sum * 100)} %" else "%.5f".format(sum),
+                        total.sum?.let { sum ->
+                            if (usePercent) "${"%.3f".format(sum * 100)} %" else "%.5f".format(sum)
+                        } ?: "—",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (sumOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        color = totalColor
                     )
                 }
+                total.deviation?.let { deviation ->
+                    val detail = if (usePercent) "%+.3f п. п.".format(deviation * 100) else "%+.5f".format(deviation)
+                    Text("Отклонение: $detail", fontSize = 12.sp, color = totalColor)
+                }
+                val totalMessage = when (total.status) {
+                    ZTotalStatus.OK -> null
+                    ZTotalStatus.WARNING -> "Расчёт доступен, но сумма отличается от нормы. Проверьте состав."
+                    ZTotalStatus.REJECTED -> if (total.sum == null) null else "Сумма вне допуска ±1 %. Проверьте состав."
+                }
+                totalMessage?.let { Text(it, fontSize = 12.sp, color = totalColor) }
             }
         }
 
@@ -501,28 +522,17 @@ fun ZCalculatorScreen() {
                         return@Button
                     }
                     compositionActionError = null
-                    if (sum == null) {
-                        errorMsg = "Не удалось получить конечную сумму мольных долей. Проверьте состав."
+                    if (!total.canCalculate) {
+                        errorMsg = if (total.sum == null) "Проверьте состав: сумма должна быть конечной."
+                        else "Проверьте состав: сумма вне допуска ±1 %."
                         return@Button
                     }
-                    val t = tem.toDoubleFlexible()
-                    val p = pres.toDoubleFlexible()
-                    if (t == null || p == null) {
-                        errorMsg = "Проверьте значения температуры и давления."
+                    if (temperatureK == null || absolutePressureMpa == null) {
+                        errorMsg = "Введите температуру в K и абсолютное давление в МПа: оба значения должны быть больше нуля."
                         return@Button
                     }
-                    if (p == 0.0) {
-                        errorMsg = "Давление не может быть равно нулю."
-                        return@Button
-                    }
-                    if (kotlin.math.abs(sum - 1.0) > 0.01) {
-                        errorMsg = "Сумма мольных долей должна быть близка к 1 (сейчас: " +
-                            (if (usePercent) "${"%.2f".format(sum * 100)}%" else "%.4f".format(sum)) +
-                            "). Проверьте состав перед расчётом."
-                        return@Button
-                    }
-                    pendingTem = t
-                    pendingPres = p
+                    pendingTem = temperatureK
+                    pendingPres = absolutePressureMpa
                     pendingFractions = fractionsNow.toDoubleArray()
                     pendingInputEpoch = invalidInputEpoch
                     calcTrigger++
@@ -555,8 +565,7 @@ fun ZCalculatorScreen() {
                     for (i in COMPONENTS.indices) {
                         fieldValues[i] = formatNumber(COMPONENTS[i].default)
                     }
-                    result = null
-                    errorMsg = null
+                    invalidateZResult()
                     persist()
                 },
                 modifier = Modifier.weight(1f),
@@ -567,7 +576,7 @@ fun ZCalculatorScreen() {
             }
         }
 
-        result?.takeIf { sum != null }?.let { z ->
+        result?.takeIf { total.canCalculate && temperatureK != null && absolutePressureMpa != null }?.let { z ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)

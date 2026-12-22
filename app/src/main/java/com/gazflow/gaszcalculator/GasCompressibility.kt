@@ -9,8 +9,8 @@ import kotlin.math.pow
  * Component order (index 0..11) must be:
  * CH4, C2H6, C3H8, n-C4H10, i-C4H10, n-C5H12, i-C5H12, C6H14, N2, CO2, He, H2
  *
- * @param tem temperature, same units the original function was validated with
- * @param pres pressure, same units the original function was validated with
+ * @param tem absolute temperature in kelvins
+ * @param pres absolute pressure in megapascals
  * @param x mole fractions of the 12 components, must sum to ~1
  * @return compressibility factor Z, rounded to 4 decimal places
  */
@@ -18,6 +18,8 @@ object GasCompressibility {
 
     fun calculate(tem: Double, pres: Double, x: DoubleArray): Double {
         require(x.size == 12) { "x must be length 12" }
+        require(tem.isFinite() && tem > 0.0) { "Temperature must be positive, in kelvins" }
+        require(pres.isFinite() && pres > 0.0) { "Absolute pressure must be positive, in MPa" }
 
         var q = 0.0
         var f = 0.0
