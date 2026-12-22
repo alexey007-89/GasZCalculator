@@ -56,7 +56,14 @@ fun main() {
     val mix = doubleArrayOf(.96, .018, .006, .001, .001, .0005, .0005, .0002, .011, .0018, 0.0, 0.0)
     val z1 = GasCompressibility.calculate(293.15, 5.0, methane)
     val z2 = GasCompressibility.calculate(273.15, 3.92, mix)
-    check(z1.isFinite() && z2.isFinite())
+    // Reference outputs captured independently from the v1.1.1 commit.
+    val expectedZ = listOf(0.9081, 0.8835, 0.9299, 0.9117, 0.9007, 0.8738, 0.9242, 0.9043)
+    val actualZ = listOf(methane, mix).flatMap { x ->
+        listOf(273.15, 293.15).flatMap { t ->
+            listOf(3.92, 5.0).map { p -> GasCompressibility.calculate(t, p, x) }
+        }
+    }
+    check(actualZ == expectedZ) { "Previously valid Z results changed: $actualZ" }
     for (invalidCondition in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
         check(runCatching { GasCompressibility.calculate(invalidCondition, 5.0, methane) }.exceptionOrNull() is IllegalArgumentException)
         check(runCatching { GasCompressibility.calculate(293.15, invalidCondition, methane) }.exceptionOrNull() is IllegalArgumentException)
