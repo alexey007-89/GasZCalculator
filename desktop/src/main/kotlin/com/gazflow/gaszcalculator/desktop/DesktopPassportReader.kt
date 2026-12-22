@@ -12,6 +12,7 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.math.roundToInt
 import org.bytedeco.javacpp.BytePointer
+import org.bytedeco.javacpp.Loader
 import org.bytedeco.javacpp.PointerPointer
 import org.bytedeco.tesseract.TessBaseAPI
 import org.bytedeco.tesseract.global.tesseract.OEM_LSTM_ONLY
@@ -26,6 +27,8 @@ internal object DesktopPassportReader {
         val model = checkNotNull(javaClass.getResourceAsStream("/tessdata/rus.traineddata")) {
             "В сборке отсутствует русская модель Tesseract."
         }.use { it.readBytes() }
+        // Load JNI explicitly so incompatible systems report the actual missing library.
+        Loader.load(TessBaseAPI::class.java)
         val names = COMPONENTS.associate { it.key to it.label }
         BytePointer(*model).use { training ->
             BytePointer("rus").use { language ->
