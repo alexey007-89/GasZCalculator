@@ -1,7 +1,7 @@
 package com.gazflow.gaszcalculator
 
 /** Field-only snapshot of one passport. Never contains filenames, image bytes, or URIs. */
-internal data class PassportDraft(
+data class PassportDraft(
     val recognized: PassportComposition,
     val edits: Map<String, String>,
     val usesC6Plus: Boolean,

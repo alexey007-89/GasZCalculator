@@ -3,31 +3,31 @@ package com.gazflow.gaszcalculator
 import java.math.BigDecimal
 import kotlin.math.abs
 
-internal data class PassportWord(
+data class PassportWord(
     val text: String,
     val x: Float,
     val y: Float,
     val height: Float
 )
 
-internal data class PassportShare(val percent: BigDecimal, val belowLimit: Boolean) {
+data class PassportShare(val percent: BigDecimal, val belowLimit: Boolean) {
     fun asFieldValue(usePercent: Boolean): String {
         val value = if (belowLimit) BigDecimal.ZERO else percent
         return (if (usePercent) value else value.movePointLeft(2)).stripTrailingZeros().toPlainString()
     }
 }
 
-internal data class PassportComposition(
+data class PassportComposition(
     val shares: Map<String, PassportShare>,
     val usesC6Plus: Boolean,
     val conflicts: Set<String> = emptySet()
 )
 
-internal class PassportImportException(message: String) : Exception(message)
+class PassportImportException(message: String) : Exception(message)
 
 // Coordinates are normalized to the upright photo. The supported passport table
 // has component names at the left and measured results in its rightmost column.
-internal object GasPassport {
+object GasPassport {
     private val labels = mapOf(
         "метан" to "ch4",
         "этан" to "c2h6",

@@ -3,8 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-source=app/src/main/java/com/gazflow/gaszcalculator/GasPassport.kt
-draft=app/src/main/java/com/gazflow/gaszcalculator/PassportDraft.kt
+source=core/src/main/kotlin/com/gazflow/gaszcalculator/GasPassport.kt
+draft=core/src/main/kotlin/com/gazflow/gaszcalculator/PassportDraft.kt
 fixture=tests/PassportDraftTest.kt
 if [ -n "${KOTLIN_LIB_DIR:-}" ]; then
     libraries=$(cd "$KOTLIN_LIB_DIR" && pwd)

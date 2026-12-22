@@ -14,6 +14,11 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
 
 dependencies {
     implementation(project(":core"))
+    implementation("org.bytedeco:tesseract:5.5.3-1.5.14")
+    implementation("com.drewnoakes:metadata-extractor:2.19.0")
+    runtimeOnly("org.bytedeco:javacpp:1.5.14:linux-x86_64")
+    runtimeOnly("org.bytedeco:leptonica:1.87.0-1.5.14:linux-x86_64")
+    runtimeOnly("org.bytedeco:tesseract:5.5.3-1.5.14:linux-x86_64")
 }
 
 application {
@@ -25,5 +30,32 @@ tasks.register<JavaExec>("smoke") {
     dependsOn("testClasses")
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("com.gazflow.gaszcalculator.desktop.DesktopSmokeKt")
+    jvmArgs("-Djava.awt.headless=true")
+}
+
+tasks.processResources {
+    from(rootProject.file("app/src/main/assets/tessdata")) {
+        include("rus.traineddata", "LICENSE")
+        into("tessdata")
+    }
+}
+
+tasks.jar {
+    archiveFileName.set("gasz-desktop.jar")
+    val runtimeFiles = configurations.runtimeClasspath
+    inputs.files(runtimeFiles)
+    doFirst {
+        manifest.attributes(
+            "Main-Class" to "com.gazflow.gaszcalculator.desktop.DesktopKt",
+            "Class-Path" to runtimeFiles.get().files.joinToString(" ") { it.name },
+        )
+    }
+}
+
+tasks.register<JavaExec>("ocrSmoke") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.gazflow.gaszcalculator.desktop.PassportOcrSmokeKt")
+    providers.gradleProperty("ocrSampleOutput").orNull?.let { args(it) }
     jvmArgs("-Djava.awt.headless=true")
 }

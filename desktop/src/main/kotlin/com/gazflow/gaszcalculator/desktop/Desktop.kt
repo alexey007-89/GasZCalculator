@@ -12,7 +12,13 @@ import javax.swing.*
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 
-fun main() {
+fun main(args: Array<String>) {
+    if (args.firstOrNull() == "--ocr-check") {
+        require(args.size in 2..6) { "Укажите от одного до пяти файлов JPEG или PNG." }
+        val checked = DesktopPassportReader.read(args.drop(1).map { java.nio.file.Path.of(it) })
+        println("LOCAL_OCR fields=${checked.shares.size} conflicts=${checked.conflicts.size}")
+        return
+    }
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
         JFrame("GasZCalculator · настольный прототип").apply {
@@ -37,7 +43,16 @@ private fun zTab(): JPanel {
     val temperature = form.field("Температура, K", "293,15")
     val pressure = form.field("Давление, МПа (абс.)", "5")
     val modes = JComboBox(arrayOf("Доли (0–1)", "% мол.")).also { form.row("Единицы состава", it) }
+    val importButton = JButton("Загрузить фото паспорта").also { form.row("Импорт", it) }
     val parts = COMPONENTS.map { form.field(it.label, BigDecimal.valueOf(it.default).toPlainString()) }
+    importButton.addActionListener {
+        choosePassport(importButton) { shares ->
+            COMPONENTS.forEachIndexed { index, component ->
+                parts[index].text = shares.getValue(component.key).asFieldValue(modes.selectedIndex == 1)
+            }
+            form.invalidateResult()
+        }
+    }
     var modeIndex = modes.selectedIndex
     modes.addActionListener {
         val next = modes.selectedIndex

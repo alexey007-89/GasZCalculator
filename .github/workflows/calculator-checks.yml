@@ -14,9 +14,9 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-      - name: Exercise all three desktop tabs
-        run: sh gradlew -PdesktopOnly :desktop:smoke
+          java-version: '21'
+      - name: Exercise all three desktop tabs and local Russian OCR
+        run: sh gradlew -PdesktopOnly :desktop:smoke :desktop:ocrSmoke
       - name: Run dew-point Appendix E.2 regression
         shell: bash
         run: |
