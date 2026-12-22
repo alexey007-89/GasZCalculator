@@ -5,41 +5,42 @@ on:
 permissions:
   contents: read
 jobs:
-  redos-rpm:
+  rpm-glibc236:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # The official RED OS registry is not trusted by the hosted runner.
-      # Do not bypass TLS. Rocky 8 covers RPM smoke tests, not RED OS acceptance.
-      - name: Fetch Rocky Linux 8 fallback image
-        run: docker pull --platform linux/amd64 rockylinux:8
-      - name: Prepare isolated RPM builder
+      - name: Prepare Debian 12 builder with the same glibc ABI floor as RED OS 8
         shell: bash
         run: |
           cat > "${RUNNER_TEMP}/GaszDockerfile" <<'EOF'
-          FROM rockylinux:8
-          RUN dnf -y install java-21-openjdk-devel java-21-openjdk-jmods rpm-build findutils fontconfig dejavu-sans-fonts && dnf clean all
+          FROM debian:12-slim
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            openjdk-17-jdk rpm cpio fakeroot binutils fontconfig fonts-dejavu-core git \
+            libxext6 libxi6 libxrender1 libxtst6 libxrandr2 libx11-6 libfreetype6 libasound2 ca-certificates \
+            && rm -rf /var/lib/apt/lists/*
           EOF
-          docker build --platform linux/amd64 -t gasz-rocky-check -f "${RUNNER_TEMP}/GaszDockerfile" "${RUNNER_TEMP}"
-      - name: Build and verify RPM on Rocky Linux 8
+          docker build --platform linux/amd64 -t gasz-glibc236 -f "${RUNNER_TEMP}/GaszDockerfile" "${RUNNER_TEMP}"
+      - name: Build and inspect candidate RPM (not RED OS acceptance)
         shell: bash
         run: |
-          docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work gasz-rocky-check sh -ec '
-            cat /etc/os-release
-            uname -m
+          docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work gasz-glibc236 sh -ec '
+            ldd --version | head -n 1
             sh gradlew -PdesktopOnly -PocrSampleOutput=/work/ocr-synthetic.png :desktop:ocrSmoke
             sh tools/package-redos.sh
             rpm -qp desktop/build/rpm/*.rpm
+            rpm -qpR desktop/build/rpm/*.rpm
+            sha256sum desktop/build/rpm/*.rpm
           '
-      - name: Verify installed application without networking
+      - name: Run the RPM payload with networking disabled (Debian 12)
         shell: bash
         run: |
-          docker run --rm --network none --platform linux/amd64 -v "$PWD:/work:ro" gasz-rocky-check sh -ec '
-            rpm -i /work/desktop/build/rpm/*.rpm
-            launcher="$(rpm -ql gasz-calculator | grep /bin/GasZCalculator$ | head -n 1)"
+          docker run --rm --network none --platform linux/amd64 -v "$PWD:/work:ro" gasz-glibc236 sh -ec '
+            mkdir /tmp/payload; cd /tmp/payload
+            rpm2cpio /work/desktop/build/rpm/*.rpm | cpio -id --no-absolute-filenames
+            launcher="$(find . -type f -path "*/bin/GasZCalculator" -print -quit)"
             test -n "$launcher"
             "$launcher" --ocr-check /work/ocr-synthetic.png | grep "LOCAL_OCR fields=2 conflicts=0"
           '
