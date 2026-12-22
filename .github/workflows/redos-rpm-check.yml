@@ -1,0 +1,43 @@
+name: RED OS 8 RPM compatibility
+on:
+  push:
+    branches: ['codex/redos-ocr']
+permissions:
+  contents: read
+jobs:
+  redos-rpm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch RED OS 8 base image
+        run: docker pull --platform linux/amd64 registry.red-soft.ru/ubi8/ubi-minimal:latest
+      - name: Prepare isolated RPM builder
+        shell: bash
+        run: |
+          cat > "${RUNNER_TEMP}/GaszDockerfile" <<'EOF'
+          FROM registry.red-soft.ru/ubi8/ubi-minimal:latest
+          RUN microdnf -y install java-21-openjdk-devel java-21-openjdk-jmods rpm-build findutils fontconfig dejavu-sans-fonts && microdnf clean all
+          EOF
+          docker build --platform linux/amd64 -t gasz-redos-check -f "${RUNNER_TEMP}/GaszDockerfile" "${RUNNER_TEMP}"
+      - name: Build and verify RPM on RED OS 8
+        shell: bash
+        run: |
+          docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work gasz-redos-check sh -ec '
+            cat /etc/os-release
+            uname -m
+            sh gradlew -PdesktopOnly -PocrSampleOutput=/work/ocr-synthetic.png :desktop:ocrSmoke
+            sh tools/package-redos.sh
+            rpm -qp desktop/build/rpm/*.rpm
+          '
+      - name: Verify installed application without networking
+        shell: bash
+        run: |
+          docker run --rm --network none --platform linux/amd64 -v "$PWD:/work:ro" gasz-redos-check sh -ec '
+            rpm -i /work/desktop/build/rpm/*.rpm
+            launcher="$(rpm -ql gasz-calculator | grep /bin/GasZCalculator$ | head -n 1)"
+            test -n "$launcher"
+            "$launcher" --ocr-check /work/ocr-synthetic.png | grep "LOCAL_OCR fields=2 conflicts=0"
+          '
