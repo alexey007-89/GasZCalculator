@@ -34,6 +34,14 @@ Android-приложение для расчёта коэффициента сж
 
 Готовый APK находится в `app/build/outputs/apk/debug/app-debug.apk`.
 
+### Неотладочная сборка и подпись
+
+1. Выполните `./gradlew :app:assembleRelease` (Windows: `.\gradlew.bat :app:assembleRelease`). Результат: `app/build/outputs/apk/release/app-release-unsigned.apk`; установить неподписанный APK нельзя.
+2. В отдельном процессе PowerShell предоставьте `GASZ_KEYSTORE_PATH`, `GASZ_KEY_ALIAS`, `GASZ_STORE_PASSWORD` и `GASZ_KEY_PASSWORD` через локальное защищённое хранилище или CI secrets. Не кладите ключи и пароли в проект, команды, историю терминала или логи.
+3. Запустите `tools/Sign-Release.ps1`, передав `-BuildToolsDir`, `-UnsignedApk`, `-OutputApk` и, для обновления поверх старой версии, `-ExpectedCertificateSha256` из `apksigner verify --print-certs` опубликованного APK.
+
+Для обычного обновления поверх 1.1.1 нужен тот же пакет, больший `versionCode` и совместимый сертификат. У опубликованной 1.1.1 использован отладочный сертификат `c3e41fe2953e3a2078a8fdd6456122ce09619547a92149c7b361dda62549a8de`. Совместимый кандидат для проверки не означает, что отладочный ключ стоит использовать для новых каналов распространения. Новый независимый ключ нельзя подставить как обычное обновление поверх 1.1.1: сначала нужен отдельный план перехода и проверка сохранения данных.
+
 ## Технологии и источники
 
 - Kotlin, Jetpack Compose и Material 3.

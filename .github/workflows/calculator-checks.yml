@@ -1,0 +1,20 @@
+name: Calculator regression checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  kotlin-fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Z composition regression
+        run: sh tests/check_z_composition.sh
+      - name: Run passport draft regression
+        run: sh tests/check_passport_draft.sh
+      - name: Run dew-point Appendix E.2 regression
+        shell: bash
+        run: |
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          kotlinc app/src/main/java/com/gazflow/gaszcalculator/DewPoint.kt tests/DewPointE2Test.kt -include-runtime -d "$out/dewpoint.jar"
+          java -jar "$out/dewpoint.jar"
