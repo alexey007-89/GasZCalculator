@@ -32,21 +32,30 @@ fun main(args: Array<String>) {
     }
 }
 
-internal fun createTabs() = JTabbedPane().apply {
-    addTab("Расчёт Z", zTab())
-    addTab("Давление", pressureTab())
-    addTab("Точка росы", dewTab())
+internal fun createTabs(): JTabbedPane {
+    val z = zTab()
+    return JTabbedPane().apply {
+        addTab("Расчёт Z", z.panel)
+        addTab("Давление", pressureTab())
+        addTab("Точка росы", dewTab(z.dewComposition))
+    }
 }
 
-private fun zTab(): JPanel {
+private data class ZPanel(val panel: JPanel, val dewComposition: () -> List<String>)
+
+private fun zTab(): ZPanel {
     val form = CalculatorForm()
     val temperature = form.field("Температура, K", "293,15")
     val pressure = form.field("Давление, МПа (абс.)", "5")
     val modes = JComboBox(arrayOf("Доли (0–1)", "% мол.")).also { form.row("Единицы состава", it) }
     val importButton = JButton("Загрузить фото паспорта").also { form.row("Импорт", it) }
+    val exportButton = JButton("Экспорт состава в Excel").also { form.row("Экспорт", it) }
     val parts = COMPONENTS.map { form.field(it.label, BigDecimal.valueOf(it.default).toPlainString()) }
+    val c6Plus = JCheckBox("Поле «Гексан» содержит группу C6+").also { form.row("Тяжёлые компоненты", it) }
     importButton.addActionListener {
-        choosePassport(importButton) { shares ->
+        choosePassport(importButton) { passport ->
+            val shares = passport.shares
+            c6Plus.isSelected = passport.usesC6Plus
             COMPONENTS.forEachIndexed { index, component ->
                 parts[index].text = shares.getValue(component.key).asFieldValue(modes.selectedIndex == 1)
             }
@@ -57,19 +66,20 @@ private fun zTab(): JPanel {
     modes.addActionListener {
         val next = modes.selectedIndex
         if (next != modeIndex) {
-            val converted = convertZComposition(parts.map { it.text }, modeIndex == 1).values
+            val converted = convertDesktopComposition(parts.map { it.text }, modeIndex == 1)
             if (converted == null) {
                 modes.selectedIndex = modeIndex
                 form.show("Единицы не изменены: проверьте значения состава.")
             } else {
                 modeIndex = next
                 parts.zip(converted).forEach { (field, value) ->
-                    field.text = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+                    field.text = value.stripTrailingZeros().toPlainString()
                 }
                 form.invalidateResult()
             }
         }
     }
+    exportButton.addActionListener { chooseCompositionExport(exportButton, parts.map { it.text }, modeIndex == 1, c6Plus.isSelected) }
     form.onCalculate {
         val t = requireNotNull(parsePositiveZInput(temperature.text)) { "Введите положительную температуру в K." }
         val p = requireNotNull(parsePositiveZInput(pressure.text)) { "Введите положительное абсолютное давление в МПа." }
@@ -87,7 +97,7 @@ private fun zTab(): JPanel {
         }
         job
     }
-    return form.panel
+    return ZPanel(form.panel) { dewFieldsFromZ(parts.map { it.text }, modes.selectedIndex == 1, c6Plus.isSelected) }
 }
 
 private fun pressureTab(): JPanel {
@@ -110,12 +120,28 @@ private fun pressureTab(): JPanel {
     return form.panel
 }
 
-private fun dewTab(): JPanel {
+private fun dewTab(zComposition: () -> List<String>): JPanel {
     val form = CalculatorForm()
     val temperature = form.field("Измеренная точка росы, °C")
     val pressure = form.field("Давление измерения, МПа (изб.)")
     form.row("Пересчёт к", JLabel("3,92 МПа (абс.), мольные доли состава в %"))
+    val copy = JButton("Взять состав из первой вкладки").also { form.row("Состав газа", it) }
     val parts = dewCompositionLabels.map { form.field(it) }
+    copy.addActionListener {
+        val fields = try { zComposition() } catch (e: IllegalArgumentException) {
+            form.show(e.message ?: "Проверьте состав на вкладке «Расчёт Z».")
+            return@addActionListener
+        }
+        if (parts.zip(fields).any { (field, value) -> field.text.isNotBlank() && field.text != value } &&
+            JOptionPane.showConfirmDialog(copy, "Заменить текущий состав? Введённые здесь доли будут заменены.",
+                "Заменить состав", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
+            return@addActionListener
+        }
+        parts.zip(fields).forEach { (field, value) -> field.text = value }
+        val invalid = runCatching { readDewComposition(fields) }.exceptionOrNull()
+        form.show(if (invalid == null) "Состав перенесён в мольных процентах. Не представленные в Z поля оставлены пустыми."
+        else "Состав перенесён. Проверьте его для расчёта точки росы: ${invalid.message ?: "состав вне диапазона."}")
+    }
     form.onCalculate {
         val t = requireNotNull(finiteDecimal(temperature.text)) { "Введите измеренную точку росы." }
         val p = requireNotNull(finiteDecimal(pressure.text)) { "Введите избыточное давление измерения." }

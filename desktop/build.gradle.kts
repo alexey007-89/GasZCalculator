@@ -59,3 +59,11 @@ tasks.register<JavaExec>("ocrSmoke") {
     providers.gradleProperty("ocrSampleOutput").orNull?.let { args(it) }
     jvmArgs("-Djava.awt.headless=true")
 }
+
+tasks.register<JavaExec>("excelSmoke") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.gazflow.gaszcalculator.desktop.CompositionExcelSmokeKt")
+    providers.gradleProperty("excelSampleOutput").orNull?.let { args(it) }
+    jvmArgs("-Djava.awt.headless=true")
+}

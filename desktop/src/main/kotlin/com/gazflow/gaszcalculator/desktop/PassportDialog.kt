@@ -8,7 +8,7 @@ import java.awt.GridLayout
 import javax.swing.*
 import javax.swing.filechooser.FileNameExtensionFilter
 
-internal fun choosePassport(button: JButton, onConfirm: (Map<String, PassportShare>) -> Unit) {
+internal fun choosePassport(button: JButton, onConfirm: (PassportComposition) -> Unit) {
     val picker = JFileChooser().apply {
         dialogTitle = "Фото одного паспорта газа (до пяти страниц)"
         isMultiSelectionEnabled = true
@@ -42,7 +42,7 @@ internal fun choosePassport(button: JButton, onConfirm: (Map<String, PassportSha
     }.execute()
 }
 
-private fun reviewPassport(parent: Component, composition: PassportComposition): Map<String, PassportShare>? {
+private fun reviewPassport(parent: Component, composition: PassportComposition): PassportComposition? {
     val original = PassportDraft.from(composition)
     val keys = COMPONENTS.map { it.key }
     val fields = COMPONENTS.associate { it.key to JTextField(original.inputFor(it.key), 12) }
@@ -88,7 +88,7 @@ private fun reviewPassport(parent: Component, composition: PassportComposition):
             !confirmed.isSelected -> "Подтвердите, что сверили все строки с оригиналом."
             else -> null
         }
-        if (problem == null) return shares
+        if (problem == null) return PassportComposition(shares, draft.usesC6Plus)
         JOptionPane.showMessageDialog(parent, problem, "Состав не изменён", JOptionPane.WARNING_MESSAGE)
     }
     return null
