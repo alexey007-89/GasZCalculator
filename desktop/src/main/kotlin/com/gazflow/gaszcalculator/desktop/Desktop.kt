@@ -25,6 +25,13 @@ fun main(args: Array<String>) {
         println("LOCAL_OCR fields=${checked.shares.size} conflicts=${checked.conflicts.size}")
         return
     }
+    if (args.firstOrNull() == "--dew-result-check") {
+        require(args.size == 3 + dewCompositionLabels.size) { "Укажите измеренную температуру, избыточное давление и мольные проценты." }
+        val t = requireNotNull(finiteDecimal(args[1]))
+        val p = requireNotNull(finiteDecimal(args[2]))
+        println(formatDewPointResult(readDewComposition(args.drop(3)).convert(t, p)))
+        return
+    }
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
         JFrame("GasZCalculator · настольный прототип").apply {
@@ -127,7 +134,7 @@ private fun pressureTab(): JPanel {
 }
 
 private fun dewTab(zComposition: () -> List<String>): JPanel {
-    val form = CalculatorForm()
+    val form = CalculatorForm(resultRows = 5)
     val temperature = form.field("Измеренная точка росы, °C")
     val pressure = form.field("Давление измерения, МПа (изб.)")
     form.row("Пересчёт к", JLabel("3,92 МПа (абс.), мольные доли состава в %"))
@@ -153,9 +160,7 @@ private fun dewTab(zComposition: () -> List<String>): JPanel {
         val p = requireNotNull(finiteDecimal(pressure.text)) { "Введите избыточное давление измерения." }
         val fields = parts.map { it.text }
         val job: () -> String = {
-            val result = readDewComposition(fields).convert(t, p)
-            "Точка росы: ${result.temperatureC.localized(1)} °C\n" +
-                "Влагосодержание: ${result.waterMgM3.localized(2)} мг/м³ (20 °C, 0,101325 МПа абс.)"
+            formatDewPointResult(readDewComposition(fields).convert(t, p))
         }
         job
     }
@@ -168,12 +173,37 @@ private fun finiteDecimal(text: String): Double? =
 private fun Double.localized(scale: Int): String =
     BigDecimal.valueOf(this).setScale(scale, RoundingMode.HALF_UP).toPlainString().replace('.', ',')
 
-private class CalculatorForm {
+// ГОСТ 34807-2021, Изменение № 1, § 9.3, таблица 7: расширенная
+// неопределённость расчёта температуры точки росы по детальному методу, k=2.
+// Границы сравниваются с НЕОКРУГЛЁННЫМ влагосодержанием.
+internal fun expandedDewUncertainty(waterMgM3: Double): Double? = when {
+    !waterMgM3.isFinite() || waterMgM3 < 1.5 || waterMgM3 > 5736.0 -> null
+    waterMgM3 <= 500.0 -> 1.5
+    waterMgM3 <= 1000.0 -> 1.0
+    waterMgM3 <= 2000.0 -> 0.8
+    waterMgM3 <= 5000.0 -> 0.5
+    else -> 0.3
+}
+
+internal fun formatDewPointResult(result: DewPointResult): String {
+    val uncertainty = expandedDewUncertainty(result.waterMgM3)
+    val temperature = result.temperatureC.takeIf { it.isFinite() }?.localized(1) ?: "недоступно"
+    val water = result.waterMgM3.takeIf { it.isFinite() }?.localized(2) ?: "недоступно"
+    val value = if (uncertainty != null && result.temperatureC.isFinite()) "$temperature ± ${uncertainty.localized(1)} °C"
+        else if (result.temperatureC.isFinite()) "$temperature °C" else temperature
+    val detail = if (uncertainty != null && result.temperatureC.isFinite())
+        "± — расширенная неопределённость расчёта по ГОСТ 34807-2021 (изм. 1), табл. 7; k=2, P≈0,95. Не включает неопределённость измерений."
+    else "Расширенная неопределённость расчёта по табл. 7 недоступна: вне диапазона детального метода или некорректный результат."
+    return "Точка росы при ${TARGET_DEW_POINT_ABSOLUTE_MPA.localized(2)} МПа (абс.): $value\n" +
+        "Влагосодержание: $water мг/м³ (20 °C, 0,101325 МПа абс.)\n" + detail
+}
+
+private class CalculatorForm(resultRows: Int = 3) {
     val panel = JPanel(BorderLayout(8, 8)).apply {
         border = BorderFactory.createEmptyBorder(10, 10, 10, 10)
     }
     private val grid = JPanel(GridBagLayout())
-    private val result = JTextArea(3, 32).apply {
+    private val result = JTextArea(resultRows, 32).apply {
         isEditable = false
         lineWrap = true
         wrapStyleWord = true
