@@ -16,6 +16,8 @@ dependencies {
     implementation(project(":core"))
     implementation("org.bytedeco:tesseract:5.5.3-1.5.14")
     implementation("com.drewnoakes:metadata-extractor:2.19.0")
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
+    runtimeOnly("org.apache.pdfbox:jbig2-imageio:3.0.5")
     runtimeOnly("org.bytedeco:javacpp:1.5.14:linux-x86_64")
     runtimeOnly("org.bytedeco:leptonica:1.87.0-1.5.14:linux-x86_64")
     runtimeOnly("org.bytedeco:tesseract:5.5.3-1.5.14:linux-x86_64")
@@ -66,4 +68,19 @@ tasks.register<JavaExec>("excelSmoke") {
     mainClass.set("com.gazflow.gaszcalculator.desktop.CompositionExcelSmokeKt")
     providers.gradleProperty("excelSampleOutput").orNull?.let { args(it) }
     jvmArgs("-Djava.awt.headless=true")
+}
+
+tasks.register<JavaExec>("pdfSmoke") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.gazflow.gaszcalculator.desktop.PassportPdfSmokeKt")
+    providers.gradleProperty("pdfSampleOutput").orNull?.let { args(it) }
+    jvmArgs("-Djava.awt.headless=true")
+}
+
+tasks.register<JavaExec>("pdfGuiSmoke") {
+    dependsOn("testClasses")
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.gazflow.gaszcalculator.desktop.PassportPdfGuiSmokeKt")
+    providers.gradleProperty("pdfSampleOutput").orNull?.let { args(it) }
 }

@@ -19,6 +19,12 @@ fun main(args: Array<String>) {
         println("LOCAL_OCR fields=${checked.shares.size} conflicts=${checked.conflicts.size}")
         return
     }
+    if (args.firstOrNull() == "--pdf-ocr-check") {
+        require(args.size in 2..3) { "Укажите путь к PDF и, при необходимости, номер страницы." }
+        val checked = DesktopPassportReader.readPdfReport(java.nio.file.Path.of(args[1]), args.getOrNull(2)?.toInt()).composition
+        println("LOCAL_OCR fields=${checked.shares.size} conflicts=${checked.conflicts.size}")
+        return
+    }
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
         JFrame("GasZCalculator · настольный прототип").apply {
@@ -48,7 +54,7 @@ private fun zTab(): ZPanel {
     val temperature = form.field("Температура, K", "293,15")
     val pressure = form.field("Давление, МПа (абс.)", "5")
     val modes = JComboBox(arrayOf("Доли (0–1)", "% мол.")).also { form.row("Единицы состава", it) }
-    val importButton = JButton("Загрузить фото паспорта").also { form.row("Импорт", it) }
+    val importButton = JButton("Загрузить паспорт газа").also { form.row("Импорт", it) }
     val exportButton = JButton("Экспорт состава в Excel").also { form.row("Экспорт", it) }
     val parts = COMPONENTS.map { form.field(it.label, BigDecimal.valueOf(it.default).toPlainString()) }
     val c6Plus = JCheckBox("Поле «Гексан» содержит группу C6+").also { form.row("Тяжёлые компоненты", it) }

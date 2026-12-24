@@ -24,12 +24,57 @@ internal object DesktopPassportReader {
 
     fun read(photos: List<Path>): PassportComposition {
         require(photos.size in 1..5) { "Выберите до пяти фото страниц одного паспорта." }
+        return readImages(photos.map { path -> { decode(path) } })
+    }
+
+    fun readPdf(path: Path, page: Int): PassportComposition = readPdfReport(path, page).composition
+
+    fun readPdfReport(path: Path, page: Int? = null, beforePage: (Int, Int) -> Unit = { _, _ -> }): PdfPassportReport {
+        val parsed = withEngine { engine ->
+            DesktopPdfPassport.readPages(path, page, beforePage) { image ->
+                // An irrelevant page is not an error by itself. Each page is recognized independently.
+                recognize(engine, listOf({ image }), allowEmpty = true)
+            }
+        }
+        val result = mergePdfPages(parsed)
+        require(result.composition.shares.isNotEmpty() || result.composition.conflicts.isNotEmpty()) {
+            "Не удалось прочитать состав ни на одной выбранной странице PDF."
+        }
+        return result
+    }
+
+    private fun readImages(pagesToRead: List<() -> BufferedImage>): PassportComposition =
+        withEngine { recognize(it, pagesToRead) }
+
+    private fun recognize(engine: TessBaseAPI, pagesToRead: List<() -> BufferedImage>, allowEmpty: Boolean = false): PassportComposition {
+        val names = COMPONENTS.associate { it.key to it.label }
+        val pages = pagesToRead.map { load ->
+            val img = load()
+            readWords(engine, img, img.width, 0)
+        }
+        val primary = GasPassport.parse(pages, names)
+        if (primary.shares.keys.containsAll(names.keys)) return primary
+        val fallback = pagesToRead.map { load ->
+            val img = load()
+            listOf(.121 to .353, .802 to .934).flatMap { (left, right) ->
+                val x = (img.width * left).roundToInt().coerceIn(0, img.width - 1)
+                val width = (img.width * (right - left)).roundToInt().coerceIn(1, img.width - x)
+                val column = img.getSubimage(x, 0, width, img.height)
+                readWords(engine, column, img.width, x)
+            }
+        }
+        return GasPassport.mergePasses(primary, GasPassport.parse(fallback, names)).also {
+            require(allowEmpty || it.shares.isNotEmpty() || it.conflicts.isNotEmpty()) {
+                "Не удалось прочитать состав. Выберите чёткую страницу с таблицей и колонкой результатов."
+            }
+        }
+    }
+
+    private fun <T> withEngine(work: (TessBaseAPI) -> T): T {
         val model = checkNotNull(javaClass.getResourceAsStream("/tessdata/rus.traineddata")) {
             "В сборке отсутствует русская модель Tesseract."
         }.use { it.readBytes() }
-        // Load JNI explicitly so incompatible systems report the actual missing library.
         Loader.load(TessBaseAPI::class.java)
-        val names = COMPONENTS.associate { it.key to it.label }
         BytePointer(*model).use { training ->
             BytePointer("rus").use { language ->
                 TessBaseAPI().use { engine ->
@@ -39,29 +84,8 @@ internal object DesktopPassportReader {
                     }
                     try {
                         engine.SetPageSegMode(PSM_SPARSE_TEXT)
-                        val pages = photos.map { path ->
-                            val img = decode(path)
-                            readWords(engine, img, img.width, 0)
-                        }
-                        val primary = GasPassport.parse(pages, names)
-                        if (primary.shares.keys.containsAll(names.keys)) return primary
-                        val fallback = photos.map { path ->
-                            val img = decode(path)
-                            listOf(.121 to .353, .802 to .934).flatMap { (left, right) ->
-                                val x = (img.width * left).roundToInt().coerceIn(0, img.width - 1)
-                                val width = (img.width * (right - left)).roundToInt().coerceIn(1, img.width - x)
-                                val column = img.getSubimage(x, 0, width, img.height)
-                                readWords(engine, column, img.width, x)
-                            }
-                        }
-                        return GasPassport.mergePasses(primary, GasPassport.parse(fallback, names)).also {
-                            require(it.shares.isNotEmpty() || it.conflicts.isNotEmpty()) {
-                                "Не удалось прочитать состав. Выберите чёткое фото с таблицей и колонкой результатов."
-                            }
-                        }
-                    } finally {
-                        engine.End()
-                    }
+                        return work(engine)
+                    } finally { engine.End() }
                 }
             }
         }
