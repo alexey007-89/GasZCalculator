@@ -20,7 +20,10 @@ internal data class PassportShare(val percent: BigDecimal, val belowLimit: Boole
 internal data class PassportComposition(
     val shares: Map<String, PassportShare>,
     val usesC6Plus: Boolean,
-    val conflicts: Set<String> = emptySet()
+    val conflicts: Set<String> = emptySet(),
+    val sourcePages: Map<String, Set<Int>> = emptyMap(),
+    val scannedPages: Int = 0,
+    val completeTablePages: Set<Int> = emptySet(),
 )
 
 internal class PassportImportException(message: String) : Exception(message)

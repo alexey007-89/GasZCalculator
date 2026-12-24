@@ -13,25 +13,34 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 internal object PassportPhotoReader {
-    fun read(context: Context, photos: List<Uri>): PassportComposition {
+    fun read(context: Context, photos: List<Uri>): PassportComposition = readBitmapPages(
+        context, photos.size,
+        "Не удалось прочитать состав. Выберите чёткие фото страниц с таблицей и колонкой результатов.",
+    ) { index -> decodePhoto(context.contentResolver, photos[index]) }
+
+    /** Source adapter returns a fresh bitmap each time. This function owns and recycles it. */
+    internal fun readBitmapPages(
+        context: Context, pageCount: Int, emptyMessage: String, loadPage: (Int) -> Bitmap,
+    ): PassportComposition {
+        require(pageCount in 1..5)
         val modelDirectory = prepareModel(context)
         val engine = TessBaseAPI()
         try {
             check(engine.init(modelDirectory.absolutePath, "rus"))
             engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
             val componentNames = COMPONENTS.associate { it.key to it.label }
-            val pages = photos.map { uri -> readPage(context.contentResolver, uri, engine, columnsOnly = false) }
+            val pages = List(pageCount) { index -> readPage(loadPage(index), engine, columnsOnly = false) }
             val primary = GasPassport.parse(pages, componentNames)
             if (primary.shares.keys.containsAll(componentNames.keys)) return primary
             val combined = run {
                 // Lines and borders in scanned tables can merge adjacent cells during OCR.
                 // Retry the two relevant columns separately, keeping their page coordinates.
-                val columns = photos.map { uri -> readPage(context.contentResolver, uri, engine, columnsOnly = true) }
+                val columns = List(pageCount) { index -> readPage(loadPage(index), engine, columnsOnly = true) }
                 val fallback = GasPassport.parse(columns, componentNames)
                 GasPassport.mergePasses(primary, fallback)
             }
             if (combined.shares.isEmpty() && combined.conflicts.isEmpty()) {
-                throw PassportImportException("Не удалось прочитать состав. Выберите чёткие фото страниц с таблицей и колонкой результатов.")
+                throw PassportImportException(emptyMessage)
             }
             return combined
         } finally {
@@ -39,10 +48,35 @@ internal object PassportPhotoReader {
         }
     }
 
-    private fun readPage(
-        resolver: ContentResolver, uri: Uri, engine: TessBaseAPI, columnsOnly: Boolean
-    ): List<PassportWord> {
-        val image = decodePhoto(resolver, uri)
+    /** PDF only: each physical page gets its own primary/fallback result; empty pages are allowed. */
+    internal fun readIndependentPages(
+        context: Context, pageCount: Int, onProgress: (Int) -> Unit, loadPage: (Int) -> Bitmap,
+    ): PassportComposition {
+        PassportPdfLimits.validatePageCount(pageCount)
+        val engine = TessBaseAPI()
+        val merged = PassportPdfMerge(pageCount)
+        try {
+            check(engine.init(prepareModel(context).absolutePath, "rus"))
+            engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+            val names = COMPONENTS.associate { it.key to it.label }
+            for (index in 0 until pageCount) {
+                onProgress(index + 1)
+                val primary = GasPassport.parse(listOf(readPage(loadPage(index), engine, false)), names)
+                val parsed = if (primary.shares.keys.containsAll(names.keys)) primary else {
+                    onProgress(index + 1)
+                    val fallback = GasPassport.parse(listOf(readPage(loadPage(index), engine, true)), names)
+                    GasPassport.mergePasses(primary, fallback)
+                }
+                merged.add(index + 1, parsed)
+            }
+            val result = merged.result()
+            if (result.shares.isEmpty() && result.conflicts.isEmpty()) throw PassportImportException(
+                "Не удалось прочитать состав ни на одной странице PDF. Проверьте качество документа или используйте фото.")
+            return result
+        } finally { engine.recycle() }
+    }
+
+    private fun readPage(image: Bitmap, engine: TessBaseAPI, columnsOnly: Boolean): List<PassportWord> {
         try {
             if (!columnsOnly) return readWords(engine, image, image.width, 0)
             return listOf(0.121 to 0.353, 0.802 to 0.934).flatMap { (left, right) ->

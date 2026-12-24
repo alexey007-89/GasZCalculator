@@ -1,5 +1,6 @@
 package com.gazflow.gaszcalculator
 
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -35,6 +36,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 data class Component(val key: String, val label: String, val formula: String, val default: Double)
@@ -119,6 +122,8 @@ private fun DispatcherCalculator() {
 
 internal const val PREFS_NAME = "z_calc_prefs"
 
+private data class PdfSelection(val uri: Uri, val pageCount: Int)
+
 private val passportComponentKeys = COMPONENTS.map { it.key }
 private val passportDraftSaver = listSaver<PassportDraft?, String>(
     save = { draft -> draft?.toSavedFields(passportComponentKeys).orEmpty() },
@@ -159,6 +164,9 @@ fun ZCalculatorScreen() {
         mutableStateOf<PassportDraft?>(null)
     }
     var passportError by remember { mutableStateOf<String?>(null) }
+    var pdfSelection by remember { mutableStateOf<PdfSelection?>(null) }
+    var pdfJob by remember { mutableStateOf<Job?>(null) }
+    var pdfProgress by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { photos ->
         if (photos.isEmpty() || isReadingPassport) return@rememberLauncherForActivityResult
@@ -183,6 +191,56 @@ fun ZCalculatorScreen() {
         }
     }
 
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || isReadingPassport) return@rememberLauncherForActivityResult
+        isReadingPassport = true
+        scope.launch {
+            try {
+                val count = withContext(Dispatchers.IO) { PassportPdfReader.pageCount(context.applicationContext, uri) }
+                pdfSelection = PdfSelection(uri, count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PassportImportException) {
+                passportError = e.message
+            } catch (e: Exception) {
+                Log.w("ZCalculator", "Не удалось открыть PDF паспорта", e)
+                passportError = "Не удалось открыть PDF. Проверьте файл и повторите попытку."
+            } finally {
+                isReadingPassport = false
+            }
+        }
+    }
+
+    fun readPdfPage(selection: PdfSelection, index: Int?) {
+        if (isReadingPassport) return
+        pdfSelection = null
+        isReadingPassport = true
+        pdfProgress = "Читаем PDF…"
+        pdfJob = scope.launch {
+            try {
+                val parsed = withContext(Dispatchers.IO) {
+                    val workerContext = coroutineContext
+                    if (index == null) PassportPdfReader.readAll(context.applicationContext, selection.uri, selection.pageCount) { page ->
+                        workerContext.ensureActive()
+                        scope.launch { pdfProgress = "Страница $page из ${selection.pageCount}" }
+                    } else PassportPdfReader.readPage(context.applicationContext, selection.uri, index, selection.pageCount)
+                }
+                passportDraft = PassportDraft.from(parsed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PassportImportException) {
+                passportError = e.message
+            } catch (e: Exception) {
+                Log.w("ZCalculator", "Не удалось прочитать PDF", e)
+                passportError = "Не удалось обработать PDF. Проверьте документ или используйте чёткое фото."
+            } finally {
+                isReadingPassport = false
+                pdfJob = null
+                pdfProgress = ""
+            }
+        }
+    }
+
     fun invalidateZResult() {
         invalidInputEpoch++
         result = null
@@ -199,6 +257,46 @@ fun ZCalculatorScreen() {
             apply()
         }
     }
+
+    pdfSelection?.let { selection ->
+        var selectedPage by remember(selection) { mutableStateOf("1") }
+        var allPages by remember(selection) { mutableStateOf(true) }
+        val index = PassportPdfLimits.pageIndex(selectedPage, selection.pageCount)
+        AlertDialog(
+            onDismissRequest = { pdfSelection = null },
+            title = { Text("Паспорт PDF") },
+            text = {
+                Column(Modifier.imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("В документе страниц: ${selection.pageCount}. По умолчанию распознаются все страницы одного паспорта.")
+                    Text("Не объединяйте разные паспорта. Если документ содержит несколько паспортов, выберите нужную страницу.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = allPages, onCheckedChange = { allPages = it })
+                        Text("Все страницы")
+                    }
+                    if (!allPages) OutlinedTextField(
+                        value = selectedPage,
+                        onValueChange = { if (it.length <= 3 && it.all(Char::isDigit)) selectedPage = it },
+                        label = { Text("Номер страницы (1–${selection.pageCount})") },
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        isError = index == null,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(enabled = allPages || index != null, onClick = { readPdfPage(selection, if (allPages) null else index) }) { Text("Распознать") }
+            },
+            dismissButton = { TextButton(onClick = { pdfSelection = null }) { Text("Отмена") } }
+        )
+    }
+
+    if (pdfJob != null) AlertDialog(
+        onDismissRequest = { pdfJob?.cancel() },
+        title = { Text("Распознавание PDF") },
+        text = { Text(pdfProgress) },
+        confirmButton = { TextButton(onClick = { pdfJob?.cancel(); pdfProgress = "Отмена…" }) { Text("Отмена") } },
+    )
 
     passportError?.let { message ->
         AlertDialog(
@@ -239,6 +337,12 @@ fun ZCalculatorScreen() {
                             Column {
                                 Text("Сверьте каждую строку с паспортом. Здесь нужны мольные проценты, а не доли от 0 до 1. Импорт заменит текущий состав.")
                                 Text("Заполните пустые поля. Если в паспорте указано 0, введите 0.")
+                                if (draft.recognized.scannedPages > 0) {
+                                    Text("Обработано страниц PDF: ${draft.recognized.scannedPages}.")
+                                    if (draft.recognized.conflicts.isNotEmpty() || draft.recognized.completeTablePages.size > 1) {
+                                        Text("Возможно, PDF содержит разные паспорта. Сверьте все строки с одним паспортом; при необходимости отмените импорт и выберите одну страницу.", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
                             }
                         }
                         items(COMPONENTS, key = { it.key }) { component ->
@@ -248,14 +352,17 @@ fun ZCalculatorScreen() {
                             val edited = key in draft.edits
                             val input = draft.inputFor(key)
                             val invalid = shares[key] == null
+                            val pageRefs = draft.recognized.sourcePages[key].orEmpty().sorted().joinToString(", ")
+                            val pageHint = if (pageRefs.isNotEmpty()) "Стр. $pageRefs. " else ""
                             val rowHint = when {
                                 invalid && input.isNotBlank() -> "Введите число от 0 до 100 %."
-                                invalid && conflict -> "На фото разные значения. Сверьте с паспортом."
+                                invalid && conflict -> "${pageHint}Разные значения. Сверьте с паспортом."
                                 invalid -> "Значение не заполнено."
                                 recognized?.belowLimit == true && !edited ->
                                     "В паспорте указано «менее». Без правки в расчёт попадёт 0."
                                 recognized?.belowLimit == true ->
                                     "Введённое вручную число будет использовано как точное, без признака «менее»."
+                                pageHint.isNotEmpty() -> pageHint.trim()
                                 else -> null
                             }
                             OutlinedTextField(
@@ -446,9 +553,22 @@ fun ZCalculatorScreen() {
                         enabled = !isReadingPassport && !isCalculating,
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Text(if (isReadingPassport) "Читаем фото…" else "Загрузить паспорт")
+                        Text("Фото")
                     }
+                    TextButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            pdfPicker.launch(arrayOf("application/pdf"))
+                        },
+                        enabled = !isReadingPassport && !isCalculating,
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) { Text("PDF") }
                 }
+                Text(
+                    if (isReadingPassport) "Читаем паспорт…" else "Импорт паспорта: до 5 фото или PDF целиком или одна страница (до 25 МБ, до 100 страниц).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
                 SingleChoiceSegmented(
                     options = listOf("Доли (0–1)", "% мол."),

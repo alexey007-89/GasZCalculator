@@ -28,6 +28,8 @@ internal data class PassportDraft(
         add(FORMAT)
         add(recognized.usesC6Plus.toString())
         add(usesC6Plus.toString())
+        add(recognized.scannedPages.toString())
+        add(recognized.completeTablePages.joinToString(","))
         for (key in keys) {
             val share = recognized.shares[key]
             add(share?.percent?.toString().orEmpty())
@@ -35,14 +37,15 @@ internal data class PassportDraft(
             add((key in recognized.conflicts).toString())
             add((key in edits).toString())
             add(edits[key].orEmpty())
+            add(recognized.sourcePages[key].orEmpty().joinToString(","))
         }
     }
 
     companion object {
         const val MAX_INPUT_LENGTH = 64
-        private const val FORMAT = "passport-draft-1"
-        private const val HEADER_SIZE = 3
-        private const val ROW_SIZE = 5
+        private const val FORMAT = "passport-draft-2"
+        private const val HEADER_SIZE = 5
+        private const val ROW_SIZE = 6
 
         fun from(recognized: PassportComposition): PassportDraft =
             PassportDraft(recognized, emptyMap(), recognized.usesC6Plus)
@@ -51,6 +54,13 @@ internal data class PassportDraft(
             if (fields.size != HEADER_SIZE + keys.size * ROW_SIZE || fields.firstOrNull() != FORMAT) return null
             val detectedC6 = fields[1].toBooleanStrictOrNull() ?: return null
             val selectedC6 = fields[2].toBooleanStrictOrNull() ?: return null
+            val pageCount = fields[3].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+            fun pages(text: String): Set<Int>? {
+                if (text.isEmpty()) return emptySet()
+                return text.split(',').map { it.toIntOrNull()?.takeIf { p -> p in 1..pageCount } ?: return null }.toSet()
+            }
+            val fullTables = pages(fields[4]) ?: return null
+            val sources = mutableMapOf<String, Set<Int>>()
             val shares = mutableMapOf<String, PassportShare>()
             val conflicts = mutableSetOf<String>()
             val edits = mutableMapOf<String, String>()
@@ -61,6 +71,8 @@ internal data class PassportDraft(
                 val conflict = fields[pos + 2].toBooleanStrictOrNull() ?: return null
                 val edited = fields[pos + 3].toBooleanStrictOrNull() ?: return null
                 val input = fields[pos + 4]
+                val rowPages = pages(fields[pos + 5]) ?: return null
+                if (rowPages.isNotEmpty()) sources[key] = rowPages
                 if (shareText.isNotEmpty()) {
                     val percent = shareText.toBigDecimalOrNull() ?: return null
                     shares[key] = PassportShare(percent, belowLimit)
@@ -71,7 +83,7 @@ internal data class PassportDraft(
                     edits[key] = input
                 }
             }
-            return PassportDraft(PassportComposition(shares, detectedC6, conflicts), edits, selectedC6)
+            return PassportDraft(PassportComposition(shares, detectedC6, conflicts, sources, pageCount, fullTables), edits, selectedC6)
         }
     }
 }
