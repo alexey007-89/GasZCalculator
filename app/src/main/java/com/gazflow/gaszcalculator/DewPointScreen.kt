@@ -169,10 +169,16 @@ internal fun DewPointScreen() {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Точка росы по воде при 3,92 МПа (абс.)")
                     Text(answer.temperatureText(), style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        if (detailedDewPointUncertaintyC(answer.waterMgM3) != null)
+                            "± Расширенная неопределённость расчёта (ГОСТ 34807-2021, Изм. 1, табл. 7; k = 2, P ≈ 95 %). Не включает неопределённость измерений."
+                        else "Расширенная неопределённость расчёта недоступна: влагосодержание вне диапазона таблицы 7.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     HorizontalDivider()
                     Text("Влагосодержание при 20 °C и 0,101325 МПа (абс.)")
                     Text(answer.waterText(), style = MaterialTheme.typography.headlineSmall)
-                    Text("± Расширенная неопределённость расчёта, k = 2", style = MaterialTheme.typography.bodySmall)
+                    Text("± Расширенная неопределённость расчёта влагосодержания, k = 2", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -188,18 +194,7 @@ private fun readComposition(values: List<String>): DetailedDewPoint {
     return DetailedDewPoint(dryGases.zip(shares).toMap(), shares[dryGases.size], shares.last())
 }
 
-// ГОСТ 34807-2021, таблицы 4 и 7 и раздел 10.
-private fun DewPointResult.temperatureText(): String {
-    val uncertainty = when {
-        waterMgM3 <= 500 -> 1.5
-        waterMgM3 <= 1000 -> 1.0
-        waterMgM3 <= 2000 -> 0.8
-        waterMgM3 <= 5000 -> 0.5
-        else -> 0.3
-    }
-    return "${temperatureC.localized(1)} ± ${uncertainty.localized(1)} °C"
-}
-
+// ГОСТ 34807-2021, таблица 4: действующее отображение влагосодержания.
 private fun DewPointResult.waterText(): String {
     val relative = when {
         waterMgM3 <= 3.75 -> 0.30

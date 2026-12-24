@@ -30,6 +30,8 @@ fun main() {
         val result = calculator.convert(temperatureC = -17.5, gaugePressure = 5.398675)
         val water = rounded(result.waterMgM3, 2)
         val dew = rounded(result.temperatureC, 1)
+        check(detailedDewPointUncertaintyC(result.waterMgM3) == 1.5)
+        check(result.temperatureText() == "-20,2 ± 1,5 °C")
         val wrongTarget = rounded(calculator.temperature(result.waterMgM3, 4.021325), 1)
         val name = "E.2 mixture ${index + 1}"
         println("$name: raw water=${result.waterMgM3} mg/m³, raw dew=${result.temperatureC} °C; rounded $water / $dew; double offset would give $wrongTarget °C")

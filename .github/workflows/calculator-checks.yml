@@ -11,10 +11,11 @@ jobs:
         run: sh tests/check_z_composition.sh
       - name: Run passport draft regression
         run: sh tests/check_passport_draft.sh
-      - name: Run dew-point Appendix E.2 regression
+      - name: Run dew-point Appendix E.2 and table 7 regressions
         shell: bash
         run: |
           out="$(mktemp -d)"
           trap 'rm -rf "$out"' EXIT
-          kotlinc app/src/main/java/com/gazflow/gaszcalculator/DewPoint.kt tests/DewPointE2Test.kt -include-runtime -d "$out/dewpoint.jar"
-          java -jar "$out/dewpoint.jar"
+          kotlinc app/src/main/java/com/gazflow/gaszcalculator/DewPoint.kt app/src/main/java/com/gazflow/gaszcalculator/DewPointUncertainty.kt tests/DewPointE2Test.kt tests/DewPointUncertaintyTest.kt -include-runtime -d "$out/dewpoint.jar"
+          java -cp "$out/dewpoint.jar" com.gazflow.gaszcalculator.DewPointE2TestKt
+          java -cp "$out/dewpoint.jar" com.gazflow.gaszcalculator.DewPointUncertaintyTestKt
