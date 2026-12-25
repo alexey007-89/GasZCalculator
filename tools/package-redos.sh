@@ -9,7 +9,7 @@ command -v rpmbuild >/dev/null
 sh gradlew -PdesktopOnly :desktop:installDist
 mkdir -p desktop/build/rpm
 jpackage --type rpm --name GasZCalculator --linux-package-name gasz-calculator \
-  --app-version 1.1.2 --linux-app-release 5 --input desktop/build/install/gasz-desktop/lib \
+  --app-version 1.1.2 --linux-app-release 6 --input desktop/build/install/gasz-desktop/lib \
   --main-jar gasz-desktop.jar --main-class com.gazflow.gaszcalculator.desktop.DesktopKt \
   --dest desktop/build/rpm --linux-shortcut \
   --linux-package-deps 'glibc >= 2.34, libgcc, libstdc++, libX11, libXext, libXi, libXrender, libXtst, fontconfig, freetype, harfbuzz' \

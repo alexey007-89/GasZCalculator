@@ -9,6 +9,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run Z composition regression
         run: sh tests/check_z_composition.sh
+      - name: Verify all 36 GOST Z reference cases
+        shell: bash
+        run: |
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          kotlinc core/src/main/kotlin/com/gazflow/gaszcalculator/GasCompressibility.kt tests/GostZReferenceTest.kt -include-runtime -d "$out/gost-z.jar"
+          java -jar "$out/gost-z.jar"
       - name: Run passport draft regression
         run: sh tests/check_passport_draft.sh
       - uses: actions/setup-java@v4

@@ -16,7 +16,10 @@ import kotlin.math.pow
  */
 object GasCompressibility {
 
-    fun calculate(tem: Double, pres: Double, x: DoubleArray): Double {
+    fun calculate(tem: Double, pres: Double, x: DoubleArray): Double =
+        kotlin.math.round(calculateUnrounded(tem, pres, x) * 10000) / 10000
+
+    internal fun calculateUnrounded(tem: Double, pres: Double, x: DoubleArray): Double {
         require(x.size == 12) { "x must be length 12" }
         require(tem.isFinite() && tem > 0.0) { "Temperature must be positive, in kelvins" }
         require(pres.isFinite() && pres > 0.0) { "Absolute pressure must be positive, in MPa" }
@@ -277,7 +280,6 @@ object GasCompressibility {
             if (iterations > 10000) break
         }
 
-        val zFactor = 1 + a0
-        return kotlin.math.round(zFactor * 10000) / 10000
+        return 1 + a0
     }
 }
