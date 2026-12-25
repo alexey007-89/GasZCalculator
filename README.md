@@ -6,8 +6,8 @@
 
 | Платформа | Версия | Скачать |
 | --- | --- | --- |
-| Android 7.0 и выше | [1.1.5 (Latest)](https://github.com/alexey007-89/GasZCalculator/releases/tag/v1.1.5) | [Подписанный APK](https://github.com/alexey007-89/GasZCalculator/releases/download/v1.1.5/GasZCalculator-1.1.5.apk) |
-| РЕД ОС 8 (x86_64) | [1.1.2-5 (предварительный выпуск)](https://github.com/alexey007-89/GasZCalculator/releases/tag/redos-v1.1.2-5) | [RPM](https://github.com/alexey007-89/GasZCalculator/releases/download/redos-v1.1.2-5/gasz-calculator-1.1.2-5.x86_64.rpm) |
+| Android 7.0 и выше | [1.1.6 (Latest)](https://github.com/alexey007-89/GasZCalculator/releases/tag/v1.1.6) | [Подписанный APK](https://github.com/alexey007-89/GasZCalculator/releases/download/v1.1.6/GasZCalculator-1.1.6.apk) |
+| РЕД ОС 8 (x86_64) | [1.1.2-6 (предварительный выпуск)](https://github.com/alexey007-89/GasZCalculator/releases/tag/redos-v1.1.2-6) | [RPM](https://github.com/alexey007-89/GasZCalculator/releases/download/redos-v1.1.2-6/gasz-calculator-1.1.2-6.x86_64.rpm) |
 
 Контрольные суммы доступны в файле `SHA256SUMS` на страницах соответствующих релизов. [Все релизы](https://github.com/alexey007-89/GasZCalculator/releases).
 
@@ -35,7 +35,7 @@
 
 ```sh
 sha256sum -c SHA256SUMS
-sudo dnf install ./gasz-calculator-1.1.2-5.x86_64.rpm
+sudo dnf install ./gasz-calculator-1.1.2-6.x86_64.rpm
 ```
 
 Запуск из меню приложений или `/opt/gasz-calculator/bin/GasZCalculator`. Могут потребоваться системные зависимости из репозиториев РЕД ОС. Эта сборка имеет статус предварительного выпуска.
