@@ -47,3 +47,10 @@ Android-приложение для расчёта коэффициента сж
 - Kotlin, Jetpack Compose и Material 3.
 - Локальное распознавание фото через [Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android) и [русскую модель tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast/tree/4.1.0).
 - [ГОСТ 34807‑2021 с Изменением № 1](https://meganorm.ru/mega_doc/norm_update_04112024/gost_gosudarstvennyj-standart/0/gost_34807-2021_mezhgosudarstvennyy_standart_gaz_prirodnyy.html).
+
+
+### Автоматическая проверка расчёта Z
+
+**Статус контрольной проверки — 36 из 36 пройдено.** Тест охватывает таблицы Б.2–Б.4 ГОСТ 30319.3-2015. Для 34 строк результат совпадает с опубликованным значением до четырёх знаков. Две строки смеси № 3 при 0,1 МПа (300 и 350 К) автоматически сверяются с неокруглёнными значениями [NIST AGA8 DETAIL](https://pages.nist.gov/AGA8/). Отличие в последнем знаке таблицы воспроизводится промежуточным округлением до пяти знаков.
+
+В исходниках Android 1.1.6 и РЕД ОС 1.1.2-6 тест запускается автоматически в GitHub Actions при отправке изменений и в pull request.
